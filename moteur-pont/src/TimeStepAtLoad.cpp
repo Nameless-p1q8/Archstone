@@ -245,9 +245,13 @@ void Install() {
     // Le saut « pas d'arrondi » (jne) devient toujours pris : duree = temps reel, toujours borne par gameMin / gameMaxDeltaTime.
     // ARCHSTONE_TEMPS_REEL=0 garde le code du jeu.
     if (reel) {
-        unsigned char* saut = site - 0x98;   // 80 38 01 | 0f 85 rel32 : cmp byte [rax],1 ; jne apres l'arrondi
-        const bool connu = saut - 3 >= s.base && saut[-3] == 0x80 && saut[-2] == 0x38 && saut[-1] == 0x01 && saut[0] == 0x0F && saut[1] == 0x85 &&
-                           saut[2] == 0x7D && saut[3] == 0 && saut[4] == 0 && saut[5] == 0;
+        unsigned char* saut = site - 0x98;   // 01.007: 80 38 01 | 0f 85 7d 00 00 00 (cmp [rax],1 ; jne)
+                                             // 01.005: 80 38 00 | 0f 84 7d 00 00 00 (cmp [rax],0 ; je)
+        const bool connu107 = saut - 3 >= s.base && saut[-3] == 0x80 && saut[-2] == 0x38 && saut[-1] == 0x01 && saut[0] == 0x0F && saut[1] == 0x85 &&
+                              saut[2] == 0x7D && saut[3] == 0 && saut[4] == 0 && saut[5] == 0;
+        const bool connu105 = saut - 3 >= s.base && saut[-3] == 0x80 && saut[-2] == 0x38 && saut[-1] == 0x00 && saut[0] == 0x0F && saut[1] == 0x84 &&
+                              saut[2] == 0x7D && saut[3] == 0 && saut[4] == 0 && saut[5] == 0;
+        const bool connu = connu107 || connu105;
         static const unsigned char kToujours[2] = {0x90, 0xE9};   // nop ; jmp rel32 (meme longueur, meme arrivee)
         const bool ok = connu && Write(saut, kToujours, sizeof(kToujours));
         std::fprintf(stderr, "[dette-temps] duree reelle de chaque image : %s\n", ok ? "posee" : "REFUSEE, code du jeu intact");
