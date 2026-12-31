@@ -303,7 +303,19 @@ struct Upscaler {
 		// (The game's reactive mask: the pixels taken from this frame rather than the history, issue #232.)
 		if (inputs.reactive.image) dispatch.reactive = ToResource(inputs.reactive, L"KytyFsrReactive", false);
 		// (Render pixels, as DLSS takes them; the game's vectors times their scale: render pixels to the previous position.)
-		dispatch.jitterOffset      = {jitter_x * inputs.jitter_x, jitter_y * inputs.jitter_y};
+		// Guard against malformed / out-of-range jitter (e.g., struct offset mismatch), which shifts FSR completely
+		// off-screen and produces a black 3D world under the HUD.
+		float jx = jitter_x * inputs.jitter_x;
+		float jy = jitter_y * inputs.jitter_y;
+		if (!std::isfinite(jx) || !std::isfinite(jy) || std::fabs(jx) > 2.0f || std::fabs(jy) > 2.0f) {
+			static bool warned = false;
+			if (!std::exchange(warned, true)) {
+				Report("Super resolution: FSR 3 clamped out-of-range jitter (%g, %g) to (0, 0)\n", jx, jy);
+			}
+			jx = 0.0f;
+			jy = 0.0f;
+		}
+		dispatch.jitterOffset = {jx, jy};
 		// Live switch fsr_mv_mode (a diagnostic): 1 the vectors negated, 2 none (zero), 3 half the scale.
 		static auto& mv_mode_switch = LiveSwitch::Find("fsr_mv_mode", 0);
 		const auto   mv_mode        = mv_mode_switch.load(std::memory_order_relaxed);

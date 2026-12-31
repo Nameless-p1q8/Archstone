@@ -931,7 +931,18 @@ struct FsrRuntimeUpscaler {
 		// (The game's reactive mask: the pixels taken from this frame rather than the history, issue #232.)
 		if (inputs.reactive.image) dispatch.reactive = FsrResource(inputs.reactive, false);
 		// (Render pixels, as DLSS takes them; the game's vectors times their scale: render pixels to the previous position.)
-		dispatch.jitterOffset      = {inputs.jitter_x, inputs.jitter_y};
+		float jx = inputs.jitter_x;
+		float jy = inputs.jitter_y;
+		if (!std::isfinite(jx) || !std::isfinite(jy) || std::fabs(jx) > 2.0f || std::fabs(jy) > 2.0f) {
+			static bool warned = false;
+			if (!std::exchange(warned, true)) {
+				std::printf("Super resolution: AMD FSR clamped out-of-range jitter (%g, %g) to (0, 0)\n", jx, jy);
+				std::fflush(stdout);
+			}
+			jx = 0.0f;
+			jy = 0.0f;
+		}
+		dispatch.jitterOffset      = {jx, jy};
 		dispatch.motionVectorScale = {inputs.motion_scale_x, inputs.motion_scale_y};
 		dispatch.renderSize        = {render.width, render.height};
 		dispatch.upscaleSize       = {display.width, display.height};

@@ -18,6 +18,7 @@ Archstone is an unofficial Windows port based on **AnyPS5** and **KytyPS5**, bui
 - **danzig666** — `far-ps5pkg` package reader.
 - **[shadPS4](https://github.com/shadps4-emu/shadPS4)** — compatibility components inherited via AnyPS5.
 - **IFreemz**, **bbport**, and **KytyPS5** contributors — DLSS/NGX bridge header interface.
+- **AMD / SDK 9.00 (`01.005.000`) fork fixes** (`Nameless-p1q8/Archstone`, built on **FateController/Archstone**, **chenxiao07/KytyPS5**, and **DevList1454/KytyPS5**) — SDK 9.00 `scePsmlMfsrGetDispatchMfsrPacket900` parameter normalization (fixes AMD FSR 3/4 black 3D world after cutscenes caused by shifted jitter/motionScale offsets), defensive FSR jitter bounds guard, `01.005.000` runtime/installer support, and optional `amd/` FidelityFX SDK 2 (FSR 4 on RX 9000) runtime loading.
 
 ## Licenses & Third-Party Components
 

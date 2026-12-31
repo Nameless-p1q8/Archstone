@@ -1605,7 +1605,8 @@
     var bBuild = root.querySelector('#buildGo');
     var bRescan = root.querySelector('#dumpRescan'), bPick = root.querySelector('#dumpPick');
 
-    var copyOk = !!(active && d.status === 'Compatible' && d.version === '01.007.000');
+    var verOk = (d.version === '01.007.000' || d.version === '01.005.000');
+    var copyOk = !!(active && d.status === 'Compatible' && verOk);
     var checked = !!(CHECK.res && CHECK.res.ok && CHECK.path === active);
 
     function el(tag, css, txt) {
@@ -1622,7 +1623,7 @@
       if (SCAN.busy) return { n: 1, act: 'wait', btn: T('Analyse en cours…'), txt: SCAN.text };
       if (!active && !(d.refused || []).length) return { n: 1, act: 'scan', btn: T('Analyser les disques'), txt: T('Cherchez votre copie du jeu sur vos disques, ou choisissez son dossier ci-dessous.') };
       if (!copyOk) return { n: 2, act: 'scan', btn: T('Analyser les disques'),
-        txt: T('Cette copie ne convient pas : {r}. Choisissez-en une autre.', { r: d.version && d.version !== '01.007.000' ? T('version {v} détectée : 01.007.000 attendue', { v: d.version }) : T(d.status || 'Incomplet') }) };
+        txt: T('Cette copie ne convient pas : {r}. Choisissez-en une autre.', { r: d.version && !verOk ? T('version {v} détectée : 01.007.000 attendue', { v: d.version }) : T(d.status || 'Incomplet') }) };
       if (CHECK.busy) return { n: 2, act: 'wait', btn: T('Vérification en cours…'), txt: T('Lecture de votre copie du jeu…') };
       if (!checked) return { n: 2, act: 'verify', btn: T('Vérifier la copie'), txt: T('Copie trouvée. Vérifiez qu’elle est complète et que la version PC peut être fabriquée ici.') };
       return { n: 3, act: 'build', btn: T('Fabriquer la version PC'), txt: T('La copie est bonne. Fabriquez la version PC : une à deux minutes, une seule fois.') };
@@ -1738,7 +1739,7 @@
         });
       } else {
         checksBox.appendChild((d.sceSys ? good : bad)(T('Dossier du jeu'), d.sceSys ? active : T('absent : ce dossier n\'est pas un dossier de jeu')));
-        checksBox.appendChild((d.version === '01.007.000' ? good : bad)(T('Version du jeu'), d.version ? T('version {v}', { v: d.version }) : T('version non déclarée')));
+        checksBox.appendChild((verOk ? good : bad)(T('Version du jeu'), d.version ? T('version {v}', { v: d.version }) : T('version non déclarée')));
         checksBox.appendChild((d.characters === true ? good : bad)(T('Ressources du jeu'), d.characters === true ? '' : T('absentes : le jeu démarrerait sans ses ressources')));
         if (d.status !== 'Compatible') checksBox.appendChild(bad(T('Copie incomplète'), T(d.status || 'Incomplet')));
       }

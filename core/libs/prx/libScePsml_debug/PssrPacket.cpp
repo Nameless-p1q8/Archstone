@@ -91,9 +91,13 @@ std::int32_t EmitPssrPacket(const void* commandBuffer, std::uint64_t contextKey,
   if (given[2]) std::memcpy(request.motion, descriptors[2], sizeof(request.motion));
   if (given[4]) std::memcpy(request.depth, descriptors[4], sizeof(request.depth));
   if (given[5]) std::memcpy(request.exposure, descriptors[5], sizeof(request.exposure));
-  std::memcpy(request.jitter, parameters + kJitterOffset, sizeof(request.jitter));
-  std::memcpy(request.motionScale, parameters + kMotionScaleOffset, sizeof(request.motionScale));
-  if (parameters[kResetOffset] != 0) request.flags |= kResetFlag;
+  const bool sdk900 = function != nullptr && std::strcmp(function, "scePsmlMfsrGetDispatchMfsrPacket900") == 0;
+  const std::size_t jitterOff = sdk900 ? 0x0f8 : kJitterOffset;
+  const std::size_t motionOff = sdk900 ? 0x100 : kMotionScaleOffset;
+  const std::size_t resetOff  = sdk900 ? 0x114 : kResetOffset;
+  std::memcpy(request.jitter, parameters + jitterOff, sizeof(request.jitter));
+  std::memcpy(request.motionScale, parameters + motionOff, sizeof(request.motionScale));
+  if (parameters[resetOff] != 0) request.flags |= kResetFlag;
 
   // Taille de la region mise a l'echelle : paire 16:9 du bloc, sinon 70 % de la sortie
   // (2688x1512 pour 3840x2160, ce que demande le mode Pro).

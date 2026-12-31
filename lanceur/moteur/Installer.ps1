@@ -9,7 +9,7 @@ param([string]$Source='',[string]$Racine='',[switch]$Verifier,[switch]$Reconvert
 $ErrorActionPreference='Stop'
 if(!$Racine){$Racine=Split-Path -Parent $PSScriptRoot}
 $Moteur=if($PSScriptRoot){$PSScriptRoot}else{Join-Path $Racine 'moteur'}; $Jeu=Join-Path $Racine 'jeu'
-$Version='01.007.000'; $Titres=@('PPSA01340','PPSA01341','PPSA01342','PPSA01343')
+$Version='01.007.000'; $VersionsOk=@('01.007.000','01.005.000'); $Titres=@('PPSA01340','PPSA01341','PPSA01342','PPSA01343')
 $Images='.zar','.pkg','.ffpfsc','.ffpfs','.ffpkg','.exfat'
 $script:Der=''
 $script:Tr=$null
@@ -34,9 +34,55 @@ function HexMatch([byte[]]$b,[int]$off,[string]$hex){
  for($i=0;$i -lt $n;$i++){ if($b[$off+$i] -ne [Convert]::ToByte($hex.Substring($i*2,2),16)){ return $false } }
  return $true
 }
+function PatchDynamic105([byte[]]$b,$x){
+ # Verifie les empreintes de code 01.005.000 dans .elf0/.elf2 avant de patcher
+ if(!(HexMatch $b 0x8fea18 '8945e039773c0f84f40000004189f64889fb') -or !(HexMatch $b 0x8feb18 '498b07483b45e075') -or !(HexMatch $b 0x8fea7b 'c5fb120d95e4c901') -or !(HexMatch $b 0x8fea9b 'c5fb120d75e4c901') -or !(HexMatch $b 0x8ff37d 'bf000f0000be70080000') -or !(HexMatch $b 0x8ff472 'bf000f0000be70080000') -or !(HexMatch $b 0x8ff5e5 'c5fb120d2bd9c901') -or !(HexMatch $b 0x8ff605 'c5fb120d0bd9c901') -or !(HexMatch $b 0x90a66a '418b4c2414458b642418') -or !(HexMatch $b 0x90adb4 '458b6f0c458b6710') -or !(HexMatch $b 0xa455e7 '4004c5f82e0567d19d010f93c0c331c0') -or !(HexMatch $b 0x25aecb3 '0080070000000f0000000f0000000f00003804000038040000700800007008000070080000')){ return $null }
+ $pe=[BitConverter]::ToInt32($b,0x3c); if($pe -le 0 -or ($pe+264) -gt $b.Length -or $b[$pe] -ne 0x50 -or $b[$pe+1] -ne 0x45){ return $null }
+ $nsec=[BitConverter]::ToUInt16($b,$pe+6); $opt=[BitConverter]::ToUInt16($b,$pe+20); $secTab=$pe+24+$opt; $newSecOff=$secTab+$nsec*40
+ $firstRaw=[BitConverter]::ToUInt32($b,$secTab+20); if(($newSecOff+80) -gt $firstRaw){ return $null }
+ [long]$maxVa=0
+ for($i=0;$i -lt $nsec;$i++){
+  $o=$secTab+$i*40; $vs=[long][BitConverter]::ToUInt32($b,$o+8); $va=[long][BitConverter]::ToUInt32($b,$o+12)
+  $end=($va+$vs+0xfff) -band (-bnot 0xfff); if($end -gt $maxVa){ $maxVa=$end }
+ }
+ [uint32]$reqVa=[uint32]$maxVa; [uint32]$modeVa=[uint32]($maxVa+0x1000); [uint32]$imgSz=[uint32]($maxVa+0x2000)
+ $pad=(0x200 - ($b.Length % 0x200)) % 0x200; [uint32]$reqRaw=[uint32]($b.Length+$pad); [uint32]$modeRaw=[uint32]($b.Length+$pad+0x200)
+ $aj=[Convert]::FromBase64String($x.ajout)
+ # Met a jour les 5 sauts relatifs de .3dmode vers 0x8fea24 (fallthrough) et 0x8feb18 (epilogue)
+ foreach($br in @(@(0x08,0x8fea24),@(0x1d,0x8feb18),@(0x29,0x8feb18),@(0x3d,0x8fea24),@(0x42,0x8feb18))){
+  $relOff=$br[0]; $target=$br[1]
+  [int]$disp=[int]([int64]$target - ([int64]$modeVa + $relOff + 4))
+  [Array]::Copy([BitConverter]::GetBytes($disp),0,$aj,512+$relOff,4)
+ }
+ $s=New-Object IO.MemoryStream; $s.Write($b,0,$b.Length)
+ if($pad -gt 0){ $z=New-Object byte[] $pad; $s.Write($z,0,$pad) }
+ $s.Write($aj,0,$aj.Length); $out=$s.ToArray(); $s.Dispose()
+ [Array]::Copy([BitConverter]::GetBytes([uint16]($nsec+2)),0,$out,$pe+6,2)
+ [Array]::Copy([BitConverter]::GetBytes([uint32]$imgSz),0,$out,$pe+80,4)
+ $h1=New-Object byte[] 40; [Text.Encoding]::ASCII.GetBytes('.3dreq').CopyTo($h1,0)
+ [BitConverter]::GetBytes([uint32]0x14).CopyTo($h1,8); [BitConverter]::GetBytes($reqVa).CopyTo($h1,12); [BitConverter]::GetBytes([uint32]0x200).CopyTo($h1,16); [BitConverter]::GetBytes($reqRaw).CopyTo($h1,20); [BitConverter]::GetBytes([uint32]3221225536).CopyTo($h1,36)
+ $h2=New-Object byte[] 40; [Text.Encoding]::ASCII.GetBytes('.3dmode').CopyTo($h2,0)
+ [BitConverter]::GetBytes([uint32]0x54).CopyTo($h2,8); [BitConverter]::GetBytes($modeVa).CopyTo($h2,12); [BitConverter]::GetBytes([uint32]0x200).CopyTo($h2,16); [BitConverter]::GetBytes($modeRaw).CopyTo($h2,20); [BitConverter]::GetBytes([uint32]1610612768).CopyTo($h2,36)
+ [Array]::Copy($h1,0,$out,$newSecOff,40); [Array]::Copy($h2,0,$out,$newSecOff+40,40)
+ # Hook 0x8fea1e -> jmp .3dmode; nop
+ $out[0x8fea1e]=0xe9; [Array]::Copy([BitConverter]::GetBytes([int]([int64]$modeVa - (0x8fea1e + 5))),0,$out,0x8fea1f,4); $out[0x8fea23]=0x90
+ # vmovddup mode 3 (case 2) et mode 5 / PS5 Pro (case 4) : 3840x2160 -> 2560x1440 (+0x3b0 vers VA 0x0259d2c8)
+ [Array]::Copy([BitConverter]::GetBytes([int]0x01c9e845),0,$out,0x8fea7f,4)
+ [Array]::Copy([BitConverter]::GetBytes([int]0x01c9e825),0,$out,0x8fea9f,4)
+ [Array]::Copy([BitConverter]::GetBytes([int]0x01c9dcdb),0,$out,0x8ff5e9,4)
+ [Array]::Copy([BitConverter]::GetBytes([int]0x01c9dcbb),0,$out,0x8ff609,4)
+ # Immediats 3840x2160 -> 2560x1440 et champs resolution
+ foreach($p in @(@(0x8ff37f,'0a0000bea005'),@(0x8ff474,'0a0000bea005'),@(0x90a66e,'0c458b642410'),@(0x90adb7,'14458b6718'),@(0x25aecb9,'0a'),@(0x25aecc1,'0a'),@(0x25aeccc,'a005'),@(0x25aecd4,'a005'))){
+  $pos=$p[0]; $hx=$p[1]
+  for($i=0;$i -lt $hx.Length;$i+=2){ $out[$pos+($i/2)]=[Convert]::ToByte($hx.Substring($i,2),16) }
+ }
+ # Seuil resolution dynamique min 1080.0f -> 720.0f (.3dmode+0x50)
+ [Array]::Copy([BitConverter]::GetBytes([int](([int64]$modeVa + 0x50) - (0xa455e9 + 8))),0,$out,0xa455ed,4)
+ return ,$out
+}
 function PatchDynamic([byte[]]$b,$x){
  # Verifie les 5 empreintes de code 1.07 dans .elf0/.elf2 avant de patcher
- if(!(HexMatch $b 0x91a618 '8945e039773c') -or !(HexMatch $b 0x91a624 '4189f64889fb') -or !(HexMatch $b 0xa63717 '4004c5f82e05') -or !(HexMatch $b 0xa63721 '0f93c0c331c0') -or !(HexMatch $b 0x251b173 '008007000000')){ return $null }
+ if(!(HexMatch $b 0x91a618 '8945e039773c') -or !(HexMatch $b 0x91a624 '4189f64889fb') -or !(HexMatch $b 0xa63717 '4004c5f82e05') -or !(HexMatch $b 0xa63721 '0f93c0c331c0') -or !(HexMatch $b 0x251b173 '008007000000')){ return (PatchDynamic105 $b $x) }
  $pe=[BitConverter]::ToInt32($b,0x3c); if($pe -le 0 -or ($pe+264) -gt $b.Length -or $b[$pe] -ne 0x50 -or $b[$pe+1] -ne 0x45){ return $null }
  $nsec=[BitConverter]::ToUInt16($b,$pe+6); $opt=[BitConverter]::ToUInt16($b,$pe+20); $secTab=$pe+24+$opt; $newSecOff=$secTab+$nsec*40
  $firstRaw=[BitConverter]::ToUInt32($b,$secTab+20); if(($newSecOff+80) -gt $firstRaw){ return $null }
@@ -263,7 +309,7 @@ function ControlerDossier([string]$app,[ref]$stage){
  $t=[regex]::Match($p,'"titleId"\s*:\s*"([^"]+)"').Groups[1].Value; $v=[regex]::Match($p,'"contentVersion"\s*:\s*"([^"]+)"').Groups[1].Value
  if($t -and $Titres -notcontains $t){ throw (L 'not_ds' @($t)) }
  $stage.Value=1
- if($v -ne $Version){ throw (L 'bad_version' @($v,$Version)) }
+ if($VersionsOk -notcontains $v){ throw (L 'bad_version' @($v,$Version)) }
  $stage.Value=2
  $code=CodeJeu $app $stage
  $stage.Value=4
@@ -273,7 +319,7 @@ function ControlerDossier([string]$app,[ref]$stage){
   }
  }
  $stage.Value=6
- if(!$t -or $t -eq 'PPSA01341'){ Complet $app } else {
+ if((!$t -or $t -eq 'PPSA01341') -and $v -eq '01.007.000'){ Complet $app } else {
   . "$Moteur\Dossiers.ps1"; $vu=[ArchstoneDossiers]::Mesurer($app); [long]$tot=0; foreach($v2 in $vu.Values){ $tot+=$v2[1] }
   if($tot -lt 45GB){ throw (L 'region_incomplete' @($t, ("{0:N1}" -f ($tot/1GB)))) }
  }

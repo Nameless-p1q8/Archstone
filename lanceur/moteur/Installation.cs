@@ -614,7 +614,17 @@ sealed partial class Fenetre : Form {
     if (f == null) { code = "build-absent"; refus = "install"; } else if (app == null || !File.Exists(Path.Combine(app, @"sce_sys\param.json"))) { code = "contenu-absent"; refus = "copy"; }
     long[] s = Poids(Don("sauvegardes")), sh = Poids(Don("shaders")); string[] j = Directory.Exists(Don("journaux")) ? Directory.GetFiles(Don("journaux"), "jeu-*.err") : new string[0]; Array.Sort(j); string date = j.Length > 0 ? File.GetLastWriteTime(j[j.Length - 1]).ToString("g") : null;
     string verStr = Maj.CurrentTag.TrimStart('v', 'V').Split('-')[0];
-    return D("ok", true, "app", D("name", "ARCHSTONE", "version", verStr, "root", Depart.Racine, "distribue", true, "gere", Depart.Gere), "pre", D("ok", refus == null, "reasons", refus == null ? new object[0] : new object[] { refus }, "codes", refus == null ? new object[0] : new object[] { D("code", code, "text", refus) }), "dump", D("folder", app, "status", code == "contenu-absent" ? "Incomplet" : "Compatible", "version", "01.007.000"), "last", D("date", date), "settings", D("ui", D("lang", langue, "autobak", V(i, "autobak") ?? 1, "keepN", V(i, "keepN") ?? 5), "selects", D()), "levers", D(), "shader", D("files", sh[0], "bytes", sh[1]), "saves", D("status", s[0] > 0 ? "ok" : "vide", "files", s[0]), "ref", D("items", new object[0]), "port", D("present", f != null), "gameFiles", D("present", app != null), "drives", new object[0], "screen", D("list", new object[0]), "paths", D("backups", Don("copies-sauvegardes")), "wizard", D("step", 4, "done", true, "built", f != null), "debugText", "");
+    string dumpVer = "01.007.000";
+    if (app != null) {
+      string pj = Path.Combine(app, @"sce_sys\param.json");
+      if (File.Exists(pj)) {
+        try {
+          System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(pj), "\"contentVersion\"\\s*:\\s*\"([^\"]+)\"");
+          if (m.Success) dumpVer = m.Groups[1].Value;
+        } catch (Exception) { }
+      }
+    }
+    return D("ok", true, "app", D("name", "ARCHSTONE", "version", verStr, "root", Depart.Racine, "distribue", true, "gere", Depart.Gere), "pre", D("ok", refus == null, "reasons", refus == null ? new object[0] : new object[] { refus }, "codes", refus == null ? new object[0] : new object[] { D("code", code, "text", refus) }), "dump", D("folder", app, "status", code == "contenu-absent" ? "Incomplet" : "Compatible", "version", dumpVer), "last", D("date", date), "settings", D("ui", D("lang", langue, "autobak", V(i, "autobak") ?? 1, "keepN", V(i, "keepN") ?? 5), "selects", D()), "levers", D(), "shader", D("files", sh[0], "bytes", sh[1]), "saves", D("status", s[0] > 0 ? "ok" : "vide", "files", s[0]), "ref", D("items", new object[0]), "port", D("present", f != null), "gameFiles", D("present", app != null), "drives", new object[0], "screen", D("list", new object[0]), "paths", D("backups", Don("copies-sauvegardes")), "wizard", D("step", 4, "done", true, "built", f != null), "debugText", "");
   }
   // les reglages d'image passent par le meme script que le lanceur de developpement, dans un PowerShell garde ouvert
   Dictionary<string, object> Regler(string json) {
@@ -811,7 +821,7 @@ static class Recherche {
         if (File.Exists(pj) && StructureJeu(x.Key)) {
           string t = File.ReadAllText(pj);
           if (t.Contains("PPSA01340") || t.Contains("PPSA01341") || t.Contains("PPSA01342") || t.Contains("PPSA01343")) {
-            int n = t.Contains("01.007.000") ? 10 : 0;
+            int n = (t.Contains("01.007.000") || t.Contains("01.005.000")) ? 10 : 0;
             if (CodeSepare(x.Key) || File.Exists(Path.Combine(x.Key, "eboot.bin")) || File.Exists(Path.Combine(x.Key, "eboot.bin.elf")) || File.Exists(Path.Combine(x.Key, @"..\eboot.bin"))) n += 5;
             string h = Path.GetDirectoryName(x.Key.TrimEnd('\\'));
             if (h != null && File.Exists(Path.Combine(h, "DSRemake.exe"))) n -= 8;

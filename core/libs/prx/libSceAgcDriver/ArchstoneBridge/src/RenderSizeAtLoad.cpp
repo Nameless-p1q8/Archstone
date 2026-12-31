@@ -157,19 +157,45 @@ bool UpdatePreset(PerformanceSize::Size next, bool loading = false) {
 constexpr float kSeuilReconstruction = 160.0f, kSeuilTaa = 1.0e9f;
 float* g_seuil = nullptr;
 
+bool TrouverSection3dMode(const unsigned char* base, const unsigned char*& debut, const unsigned char*& fin) {
+    if (base == nullptr) return false;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+    const auto* s = IMAGE_FIRST_SECTION(nt);
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (std::memcmp(s[i].Name, ".3dmode", 7) == 0) {
+            debut = base + s[i].VirtualAddress;
+            fin   = debut + std::max<size_t>(s[i].Misc.VirtualSize, 0x200);
+            return true;
+        }
+    }
+    return false;
+}
+
 float* TrouverSeuil(const std::vector<Range>& all) {
     auto* base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
-    auto* code = base + 0xa63700;
-    constexpr unsigned char debut[] {0x48,0x8d,0x05,0x81,0x72,0x4b,0x02,0x48,0x8b,0x00,0x83,0x78,0x3c,0x05,0x75,0x15,0x48,0x8b,0x46,0x50,0xc5,0xfa,0x10,0x40,0x04,0xc5,0xf8,0x2e,0x05};
+    const unsigned char *secDebut = nullptr, *secFin = nullptr;
+    if (!TrouverSection3dMode(base, secDebut, secFin)) return nullptr;
+    struct Candidat { uint32_t rva; unsigned char debut[29]; };
+    static constexpr Candidat candidats[] {
+        {0xa63700, {0x48,0x8d,0x05,0x81,0x72,0x4b,0x02,0x48,0x8b,0x00,0x83,0x78,0x3c,0x05,0x75,0x15,0x48,0x8b,0x46,0x50,0xc5,0xfa,0x10,0x40,0x04,0xc5,0xf8,0x2e,0x05}},
+        {0xa455d0, {0x48,0x8d,0x05,0x29,0x23,0x5a,0x02,0x48,0x8b,0x00,0x83,0x78,0x3c,0x05,0x75,0x15,0x48,0x8b,0x46,0x50,0xc5,0xfa,0x10,0x40,0x04,0xc5,0xf8,0x2e,0x05}},
+    };
     constexpr unsigned char fin[] {0x0f,0x93,0xc0,0xc3,0x31,0xc0,0xc3};
-    if (base == nullptr || !Inside(all, code, 40) || std::memcmp(code, debut, sizeof(debut)) != 0 || std::memcmp(code + 33, fin, sizeof(fin)) != 0) return nullptr;
-    int32_t d = 0;
-    std::memcpy(&d, code + 29, 4);
-    auto* p = code + 33 + d;
-    float v = 0;
-    if (!Inside(all, p, 4) || p < base + 0x3b71000 || p >= base + 0x3b71200) return nullptr;   // notre section, jamais une constante partagee du jeu
-    std::memcpy(&v, p, 4);
-    return v == 720.0f ? reinterpret_cast<float*>(p) : nullptr;
+    for (const auto& c : candidats) {
+        auto* code = base + c.rva;
+        if (!Inside(all, code, 40) || std::memcmp(code, c.debut, sizeof(c.debut)) != 0 || std::memcmp(code + 33, fin, sizeof(fin)) != 0) continue;
+        int32_t d = 0;
+        std::memcpy(&d, code + 29, 4);
+        auto* p = code + 33 + d;
+        float v = 0;
+        if (!Inside(all, p, 4) || p < secDebut || p + 4 > secFin) continue;
+        std::memcpy(&v, p, 4);
+        if (v == 720.0f) return reinterpret_cast<float*>(p);
+    }
+    return nullptr;
 }
 bool PoserSeuil(float v) {
     DWORD avant = 0, ignore = 0;
@@ -187,10 +213,19 @@ void SortieTaaAvecAlpha(const std::vector<Range>& all) {
     if (const char* v = std::getenv("ARCHSTONE_TAA_ALPHA"); v != nullptr && v[0] == '0') return;
     auto* base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
     constexpr unsigned char attendu[] {0x41,0xb8,1,0,0,0,0x41,0xb9,0x16,0,0,0,0x41,0x56,0x50,0x6a,0,0x6a,0,0xe8};
+    static constexpr uint32_t groupes[2][2] {{0x926b75, 0x926bb8}, {0x90b00b, 0x90b04e}};   // 01.007.000, 01.005.000
+    const uint32_t* choisi = nullptr;
+    for (const auto& g : groupes) {
+        if (base != nullptr && Inside(all, base + g[0], sizeof(attendu)) && Inside(all, base + g[1], sizeof(attendu)) &&
+            std::memcmp(base + g[0], attendu, sizeof(attendu)) == 0 && std::memcmp(base + g[1], attendu, sizeof(attendu)) == 0) {
+            choisi = g;
+            break;
+        }
+    }
+    if (choisi == nullptr) { std::fprintf(stderr, "[taa-alpha] code du jeu non reconnu, rien change\n"); return; }
     int faits = 0;
-    unsigned char* sites[] {base + 0x926b75, base + 0x926bb8};
-    for (auto* p: sites) if (base == nullptr || !Inside(all, p, sizeof(attendu)) || std::memcmp(p, attendu, sizeof(attendu)) != 0) { std::fprintf(stderr, "[taa-alpha] code du jeu non reconnu, rien change\n"); return; }
-    for (auto* p: sites) {
+    for (int i = 0; i < 2; ++i) {
+        auto* p = base + choisi[i];
         DWORD avant = 0, ignore = 0;
         if (!VirtualProtect(p + 8, 4, PAGE_EXECUTE_READWRITE, &avant)) continue;
         p[8] = 1;
@@ -227,12 +262,29 @@ uint32_t HauteurEcran() {
     return h;
 }
 
+struct SortieLayout {
+    uint32_t pairW, pairH, imm1W, imm1H, imm2W, imm2H;
+    uint32_t outW2, outW4, outH2, outH4, renW2, renH2;
+    uint32_t view1, view2, creerVue, modeSwitch, mgrGlobal, flushBase;
+};
+constexpr SortieLayout kSortieLayouts[2] {
+    // 01.007.000
+    {0x2509550, 0x2509554, 0x91af75, 0x91af7a, 0x91b062, 0x91b067,
+     0x251eb78, 0x251eb80, 0x251eb8c, 0x251eb94, 0x251eb50, 0x251eb64,
+     0x91b00e, 0x91b0b4, 0x90f080, 0x91a600, 0x2f1a988, 0x91af00},
+    // 01.005.000
+    {0x259d2c8, 0x259d2cc, 0x8ff37e, 0x8ff383, 0x8ff473, 0x8ff478,
+     0x25b26b8, 0x25b26c0, 0x25b26cc, 0x25b26d4, 0x25b2690, 0x25b26a4,
+     0x8ff413, 0x8ff4b9, 0x8f36a0, 0x8fea00, 0x2fe7900, 0x8ff300},
+};
+const SortieLayout* g_sortieLayout = &kSortieLayouts[0];
+
 // code attendu autour des deux creations : largeur puis hauteur de la vue, rangement de l'image, rangement de la vue
-bool CodeEcranReconnu(const std::vector<Range>& all, const unsigned char* base) {
+bool CodeEcranReconnu(const std::vector<Range>& all, const unsigned char* base, const SortieLayout& L) {
     struct Code { uint32_t rva; unsigned char octets[8]; size_t n; };
-    static constexpr Code codes[] {{0x91b00e, {0xba, 0x80, 7, 0, 0}, 5}, {0x91b013, {0xb9, 0x38, 4, 0, 0}, 5}, {0x91b020, {0x48, 0x89, 0x43, 0x18}, 4}, {0x91b029, {0x48, 0x89, 0x43, 0x08}, 4},
-                                   {0x91b0b4, {0xba, 0x80, 7, 0, 0}, 5}, {0x91b0b9, {0xb9, 0x38, 4, 0, 0}, 5}, {0x91b0c6, {0x48, 0x89, 0x43, 0x20}, 4}, {0x91b0cf, {0x48, 0x89, 0x43, 0x10}, 4},
-                                   {0x90f080, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56}, 8}, {0x91a600, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56}, 8}};
+    const Code codes[] {{L.view1, {0xba, 0x80, 7, 0, 0}, 5}, {L.view1 + 5, {0xb9, 0x38, 4, 0, 0}, 5}, {L.view1 + 0x12, {0x48, 0x89, 0x43, 0x18}, 4}, {L.view1 + 0x1b, {0x48, 0x89, 0x43, 0x08}, 4},
+                        {L.view2, {0xba, 0x80, 7, 0, 0}, 5}, {L.view2 + 5, {0xb9, 0x38, 4, 0, 0}, 5}, {L.view2 + 0x12, {0x48, 0x89, 0x43, 0x20}, 4}, {L.view2 + 0x1b, {0x48, 0x89, 0x43, 0x10}, 4},
+                        {L.creerVue, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56}, 8}, {L.modeSwitch, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56}, 8}};
     for (const auto& c: codes) if (base == nullptr || !Inside(all, base + c.rva, c.n) || std::memcmp(base + c.rva, c.octets, c.n) != 0) return false;
     return true;
 }
@@ -249,22 +301,34 @@ bool PoserSortie(const std::vector<Range>& all, bool pro) {
     // les deux images creees au demarrage servent d'abord a l'ecran titre du moteur, en 1080p : jamais plus petites (arret vu en 720p, 22/12 12h35)
     const uint32_t pw = std::max(w, 1920u), ph = std::max(h, 1080u);
     auto* base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
-    const char* voulu = std::getenv("ARCHSTONE_SORTIE_DIRECT");
-    const bool direct = pro && (voulu == nullptr || voulu[0] != '0') && CodeEcranReconnu(all, base);
-    const uint32_t eh = direct ? std::max(ph, HauteurEcran()) : ph, ew = eh == ph ? pw : ModesUpscaling::Largeur(eh);
     struct Champ { uint32_t rva, avant, apres; };
-    const Champ champs[] {{0x2509550, 2560, w}, {0x2509554, 1440, h}, {0x91af75, 2560, ew}, {0x91af7a, 1440, eh}, {0x91b062, 2560, ew}, {0x91b067, 1440, eh},
-                          {0x251eb78, 2560, w}, {0x251eb80, 2560, w}, {0x251eb8c, 1440, h}, {0x251eb94, 1440, h},
-                          {0x251eb50, 2560, pro ? 2560 : w}, {0x251eb64, 1440, pro ? 1440 : h}};
-    for (const auto& c: champs) {
-        uint32_t v = 0;
-        if (base != nullptr && Inside(all, base + c.rva, 4)) { std::memcpy(&v, base + c.rva, 4); }
-        if (v != c.avant) {
-            std::fprintf(stderr, "[sortie] %x vaut %u au lieu de %u : sortie gardee en 1440p\n", c.rva, v, c.avant);
-            SetEnvironmentVariableA("ARCHSTONE_PRO_OUTPUT", "1440");
-            return false;
+    const SortieLayout* choisi = nullptr;
+    uint32_t failRva = 0, failVal = 0, failExp = 0;
+    for (const auto& L : kSortieLayouts) {
+        const Champ test[] {{L.pairW, 2560, w}, {L.pairH, 1440, h}, {L.imm1W, 2560, pw}, {L.imm1H, 1440, ph}, {L.imm2W, 2560, pw}, {L.imm2H, 1440, ph},
+                            {L.outW2, 2560, w}, {L.outW4, 2560, w}, {L.outH2, 1440, h}, {L.outH4, 1440, h},
+                            {L.renW2, 2560, pro ? 2560 : w}, {L.renH2, 1440, pro ? 1440 : h}};
+        bool ok = true;
+        for (const auto& c : test) {
+            uint32_t v = 0;
+            if (base != nullptr && Inside(all, base + c.rva, 4)) { std::memcpy(&v, base + c.rva, 4); }
+            if (v != c.avant) { if (failRva == 0) { failRva = c.rva; failVal = v; failExp = c.avant; } ok = false; break; }
         }
+        if (ok) { choisi = &L; break; }
     }
+    if (choisi == nullptr) {
+        std::fprintf(stderr, "[sortie] %x vaut %u au lieu de %u : sortie gardee en 1440p\n", failRva, failVal, failExp);
+        SetEnvironmentVariableA("ARCHSTONE_PRO_OUTPUT", "1440");
+        return false;
+    }
+    g_sortieLayout = choisi;
+    const auto& L = *choisi;
+    const char* voulu = std::getenv("ARCHSTONE_SORTIE_DIRECT");
+    const bool direct = pro && (voulu == nullptr || voulu[0] != '0') && CodeEcranReconnu(all, base, L);
+    const uint32_t eh = direct ? std::max(ph, HauteurEcran()) : ph, ew = eh == ph ? pw : ModesUpscaling::Largeur(eh);
+    const Champ champs[] {{L.pairW, 2560, w}, {L.pairH, 1440, h}, {L.imm1W, 2560, ew}, {L.imm1H, 1440, eh}, {L.imm2W, 2560, ew}, {L.imm2H, 1440, eh},
+                          {L.outW2, 2560, w}, {L.outW4, 2560, w}, {L.outH2, 1440, h}, {L.outH4, 1440, h},
+                          {L.renW2, 2560, pro ? 2560 : w}, {L.renH2, 1440, pro ? 1440 : h}};
     int faits = 0;
     for (const auto& c: champs) {
         DWORD avant = 0, ignore = 0;
@@ -277,8 +341,8 @@ bool PoserSortie(const std::vector<Range>& all, bool pro) {
     if (direct && faits == static_cast<int>(std::size(champs))) {
         if (eh != ph) {   // le jeu demarre sur une vue a la taille choisie ; les grandes images vont dans les cases des modes 1 et 2
             constexpr unsigned char c8 = 0x08, c10 = 0x10, c18 = 0x18, c20 = 0x20;
-            g_ecranVues = Ecrire(base + 0x91b00f, &pw, 4) && Ecrire(base + 0x91b014, &ph, 4) && Ecrire(base + 0x91b0b5, &pw, 4) && Ecrire(base + 0x91b0ba, &ph, 4) &&
-                          Ecrire(base + 0x91b023, &c8, 1) && Ecrire(base + 0x91b02c, &c18, 1) && Ecrire(base + 0x91b0c9, &c10, 1) && Ecrire(base + 0x91b0d2, &c20, 1);
+            g_ecranVues = Ecrire(base + L.view1 + 1, &pw, 4) && Ecrire(base + L.view1 + 6, &ph, 4) && Ecrire(base + L.view2 + 1, &pw, 4) && Ecrire(base + L.view2 + 6, &ph, 4) &&
+                          Ecrire(base + L.view1 + 0x15, &c8, 1) && Ecrire(base + L.view1 + 0x1e, &c18, 1) && Ecrire(base + L.view2 + 0x15, &c10, 1) && Ecrire(base + L.view2 + 0x1e, &c20, 1);
         }
         if (eh == ph || g_ecranVues) {
             g_ecran = eh;
@@ -288,7 +352,7 @@ bool PoserSortie(const std::vector<Range>& all, bool pro) {
         }
         std::fprintf(stderr, "[sortie-direct] images d'ecran en %ux%u, jeu en %ux%u : %s\n", ew, eh, pw, ph, g_ecran != 0 ? "changement en jeu pret" : "ECHEC");
     }
-    ::FlushInstructionCache(::GetCurrentProcess(), base + 0x91af00, 0x300);
+    ::FlushInstructionCache(::GetCurrentProcess(), base + L.flushBase, 0x300);
     if (!pro) { kWidths[kPerformance] = w; kHeights[kPerformance] = h; }
     g_sortie = h;
     std::fprintf(stderr, "[sortie] image finale en %ux%u (%d champs sur %d)\n", w, h, faits, static_cast<int>(std::size(champs)));
@@ -322,8 +386,10 @@ void ApplySize(const std::vector<Range>& all, uint32_t height, bool pro) {
     for (const auto& r: all) {
         for (size_t i = 0; i + 17 <= r.size; i++) {
             auto* p = r.begin + i;
-            if (p[0] != 0xC5 || p[1] != 0xFB || p[2] != 0x10 || p[3] != 0x0D || p[8] != 0xC5 || p[9] != 0xFB || p[10] != 0x10 || p[11] != 0x05) { continue; }
-            if (pro ? (r.size - i < 21 || p[16] != 0xC6 || p[17] != 0x45 || p[19] != 1 || p[20] != 0xEB)
+            // 01.007.000 uses vmovsd (0x10), 01.005.000 uses vmovddup (0x12).
+            if (p[0] != 0xC5 || p[1] != 0xFB || (p[2] != 0x10 && p[2] != 0x12) || p[3] != 0x0D ||
+                p[8] != 0xC5 || p[9] != 0xFB || p[10] != p[2] || p[11] != 0x05) { continue; }
+            if (pro ? (r.size - i < 20 || p[16] != 0xC6 || p[17] != 0x45 || p[19] != 1 || (p[2] == 0x10 && (r.size - i < 21 || p[20] != 0xEB)))
                     : p[16] != 0xEB) continue;
             int32_t output = 0, render = 0;
             std::memcpy(&output, p + 4, 4);
@@ -391,7 +457,7 @@ bool VuesEcran(unsigned char* base, uint32_t w, uint32_t h) {
     static void* grandes[2] {};
     static std::vector<std::array<uint64_t, 3>> connues;   // hauteur, vue 0, vue 1 : une taille deja vue ne recree rien
     unsigned char* g = nullptr;
-    std::memcpy(&g, base + 0x2f1a988, sizeof(g));
+    std::memcpy(&g, base + g_sortieLayout->mgrGlobal, sizeof(g));
     if (g == nullptr) return false;
     if (grandes[0] == nullptr) {
         const size_t a = g_ecranVues ? 0x08 : 0x18;
@@ -412,7 +478,7 @@ bool VuesEcran(unsigned char* base, uint32_t w, uint32_t h) {
             vues[0] = reinterpret_cast<void*>((*deja)[1]);
             vues[1] = reinterpret_cast<void*>((*deja)[2]);
         } else {
-            const auto creer = reinterpret_cast<CreerVue>(base + 0x90f080);
+            const auto creer = reinterpret_cast<CreerVue>(base + g_sortieLayout->creerVue);
             for (int i = 0; i < 2; i++) vues[i] = creer(grandes[i], 0, w, h, 1);
             if (vues[0] == nullptr || vues[1] == nullptr) return false;
             connues.push_back({h, reinterpret_cast<uint64_t>(vues[0]), reinterpret_cast<uint64_t>(vues[1])});
@@ -425,9 +491,10 @@ bool SortieEnDirect(uint32_t h) {
     if (g_ecran == 0 || h < 480 || h > g_ecran || h % 2 != 0) return false;
     if (h == g_sortie) return true;
     auto* base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
+    const auto& L = *g_sortieLayout;
     const uint32_t w = ModesUpscaling::Largeur(h), aw = ModesUpscaling::Largeur(g_sortie), ah = g_sortie;
     struct Champ { uint32_t rva, avant, apres; };
-    const Champ champs[] {{0x2509550, aw, w}, {0x2509554, ah, h}, {0x251eb78, aw, w}, {0x251eb80, aw, w}, {0x251eb8c, ah, h}, {0x251eb94, ah, h}};
+    const Champ champs[] {{L.pairW, aw, w}, {L.pairH, ah, h}, {L.outW2, aw, w}, {L.outW4, aw, w}, {L.outH2, ah, h}, {L.outH4, ah, h}};
     for (const auto& c: champs) {
         uint32_t v = 0;
         std::memcpy(&v, base + c.rva, 4);

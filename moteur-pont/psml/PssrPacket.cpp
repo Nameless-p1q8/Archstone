@@ -36,6 +36,16 @@ std::int32_t EmitPssrPacket(const void* commandBuffer, std::uint64_t, std::uint3
  p.largeur = outputWidth;
  p.hauteur = outputHeight;
  if (!CopyIn(p.parametres, param, sizeof(p.parametres))) return 0x8A810005;
+ // SDK 9.00 (01.005.000, scePsmlMfsrGetDispatchMfsrPacket900) lacks 8 bytes before jitter:
+ // jitter is at +0x0f8, motionScale at +0x100, reset at +0x114 (vs +0x100, +0x108, +0x11c in SDK 11+/01.007.000).
+ // Without normalizing, renderSuperResolution reads motionScale (-W, -H) as jitter, shifting FSR 3/4 completely
+ // off-screen into a black 3D world.
+ const bool sdk900 = function != nullptr && std::strcmp(function, "scePsmlMfsrGetDispatchMfsrPacket900") == 0;
+ if (sdk900) {
+  auto* raw = reinterpret_cast<unsigned char*>(p.parametres);
+  std::memmove(raw + 0x100, raw + 0x0f8, kOctets - 0x100);
+  std::memset(raw + 0x0f8, 0, 8);
+ }
  for (std::uint32_t i = 0; i < kTextures; ++i) {
   std::uint64_t pointeur = 0;
   std::memcpy(&pointeur, reinterpret_cast<const unsigned char*>(p.parametres) + i * 8, 8);
@@ -51,7 +61,8 @@ std::int32_t EmitPssrPacket(const void* commandBuffer, std::uint64_t, std::uint3
  static bool note = false;
  if (!note) {
   note = true;
-  std::fprintf(stderr, "[pssr] %s : demande au format du moteur neuf, sortie %ux%u, textures 0x%x, place %u mots\n", function, outputWidth, outputHeight, p.donnees, span.sizeInDwords);
+  std::fprintf(stderr, "[pssr] %s : demande au format du moteur neuf, sortie %ux%u, textures 0x%x, place %u mots%s\n",
+               function, outputWidth, outputHeight, p.donnees, span.sizeInDwords, sdk900 ? " (SDK 9.00 normalise)" : "");
  }
  return 0;
 }

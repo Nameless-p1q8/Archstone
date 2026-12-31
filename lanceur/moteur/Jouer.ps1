@@ -1,4 +1,4 @@
-# Jouer.ps1 - lance la version PC fabriquee par Installer.ps1. Les reglages, sauvegardes et journaux sont dans <Racine>\donnees.
+﻿# Jouer.ps1 - lance la version PC fabriquee par Installer.ps1. Les reglages, sauvegardes et journaux sont dans <Racine>\donnees.
 #   -Liens  repare seulement les liens d'un dossier Archstone deplace, puis s'arrete
 #   -Completer  premier reglage : ajoute a options-jeu.txt deja present (ecrit par un lanceur de jeux) les lignes qui manquent, sans toucher aux autres
 #   -Preparer  prepare tout et ecrit l'environnement dans donnees\journaux\preparation.txt, sans lancer le jeu
@@ -130,8 +130,19 @@ if(Test-Path -LiteralPath $mn){ $x=[IO.File]::ReadAllText($mn) | ConvertFrom-Jso
   $E.KYTY_UPSCALER=if($dlssLa){'dlss'}else{'fsr'} } }   # si DLSS est installe, on le charge pour permettre le switch DLSS/FSR/TAA en direct via F1
 # [liste-2612] liste des programmes graphiques, faite depuis la copie du joueur (10 s sur SSD, une seule fois). Le moteur les traduit derriere la barre
 # de demarrage au lieu de les decouvrir en pleine partie. Un echec n'empeche jamais de jouer.
+# Optional AMD FidelityFX SDK 2 / 1.1.4 runtime DLLs placed by the user in <Racine>\amd\ (enables FSR 4 on RX 9000 / FSR 3.1)
+$amdDir = Join-Path $Racine 'amd'
+foreach($dll in @('amd_fidelityfx_loader_vk.dll','amd_fidelityfx_upscaler_vk.dll','amd_fidelityfx_framegeneration_vk.dll','amd_fidelityfx_vk.dll')){
+ $src = Join-Path $amdDir $dll; $dst = Join-Path $Jeu $dll
+ if(Test-Path -LiteralPath $src -PathType Leaf){
+  if(!(Test-Path -LiteralPath $dst -PathType Leaf) -or (Get-Item -LiteralPath $src).Length -ne (Get-Item -LiteralPath $dst).Length){
+   Copy-Item -LiteralPath $src -Destination $dst -Force
+  }
+ } elseif(Test-Path -LiteralPath $dst -PathType Leaf){ Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }
+}
 try{
  $pj=[IO.File]::ReadAllText("$($fab.app0)\sce_sys\param.json"); $tid=[regex]::Match($pj,'"titleId"\s*:\s*"([^"]+)"').Groups[1].Value; if(!$tid){$tid='PPSA01341'}; $ver=[regex]::Match($pj,'"contentVersion"\s*:\s*"([^"]+)"').Groups[1].Value; if(!$ver){$ver='01.007.000'}
+ if($ver -eq '01.007.000'){
  $O="$Moteur\shaders"; $liste="$Jeu\released-${tid}_${ver}.seeds"; $marque="$Jeu\released.txt"
  $depart="$Jeu\depart-${tid}_${ver}.seeds"; $ld="$O\depart.hints"; if(!(Test-Path -LiteralPath $ld -PathType Leaf)){ $ld="$O\essentiel.hints" }; $E.ARCHSTONE_DEPART=$ld; $cle="3|$((Get-FileHash -LiteralPath "$O\complet.hints").Hash)|$((Get-FileHash -LiteralPath $ld).Hash)|$($fab.app0)"
  if(!(Test-Path -LiteralPath $liste -PathType Leaf) -or !(Test-Path -LiteralPath $depart -PathType Leaf) -or !(Test-Path -LiteralPath $marque -PathType Leaf) -or [IO.File]::ReadAllText($marque).Trim() -ne $cle){
@@ -146,6 +157,7 @@ try{
   if((Get-Item -LiteralPath "$T\choix.seeds").Length -lt 1MB){ throw 'liste des shaders : vide' }
   Remove-Item -LiteralPath $marque -Force -ErrorAction SilentlyContinue; Move-Item -LiteralPath "$T\choix.seeds" $liste -Force; [IO.File]::WriteAllText($marque,$cle); Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
   [IO.File]::AppendAllText("$Don\journaux\liste-shaders.txt","$(Get-Date -f s) faite en $([math]::Round($w.Elapsed.TotalSeconds,1)) s, $((Get-Item -LiteralPath $liste).Length) octets`r`n")
+ }
  }
 }catch{ try{ [IO.File]::AppendAllText("$Don\journaux\liste-shaders.txt","$(Get-Date -f s) $($_.Exception.Message)`r`n") }catch{} }
 try{ [IO.File]::Delete("$Don\journaux\lancement.txt") }catch{}   # [attente-0114]
