@@ -183,6 +183,22 @@ add_custom_command(
 )
 list(APPEND kyty_emulator_src "${sr_sharpen_header}")
 
+# Pipelines that have AMD's Windows driver reserve its shader memory while the screen is dark (shaderReserve.cpp).
+set(shader_reserve_source "${KYTY_SOURCE_DIR}/local/shader-reserve.comp")
+set(shader_reserve_spv "${gpu_tiler_generated_dir}/shader_reserve.spv")
+set(shader_reserve_header "${gpu_tiler_generated_dir}/shader_reserve_spv.h")
+add_custom_command(
+	OUTPUT "${shader_reserve_header}"
+	COMMAND ${CMAKE_COMMAND} -E make_directory "${gpu_tiler_generated_dir}"
+	COMMAND "$<TARGET_FILE:glslang-standalone>" -V --target-env vulkan1.3
+	        -o "${shader_reserve_spv}" "${shader_reserve_source}"
+	COMMAND ${CMAKE_COMMAND} -DINPUT=${shader_reserve_spv} -DOUTPUT=${shader_reserve_header}
+	        -DSYMBOL=SHADER_RESERVE_SPV -P "${KYTY_SOURCE_DIR}/cmake/embed_spirv.cmake"
+	DEPENDS "${shader_reserve_source}" "${KYTY_SOURCE_DIR}/cmake/embed_spirv.cmake"
+	VERBATIM
+)
+list(APPEND kyty_emulator_src "${shader_reserve_header}")
+
 set(gpu_blit_generated_dir "${PROJECT_BINARY_DIR}/gpu_blit_shaders")
 set(gpu_blit_shader_sources
 	"${gpu_tiler_shader_dir}/gpu_blit_fs_triangle.vert"
@@ -264,6 +280,19 @@ endif()
 target_include_directories(moteur SYSTEM PRIVATE "${VK_ENTETES}" "${TP2}/VulkanMemoryAllocator/include" "${TP2}/SPIRV-Headers/include"
 	"${TP}/magic_enum/include/magic_enum" "${TP}/magic_enum/include" "${TP}/SDL2/include" "${TP2}/stb" "${TP2}/imgui" "${TP2}/imgui/backends" "${TP}/zstd/lib" "${TP}/ZArchive/include" "${TP2}/cpuinfo/include" "${TP2}/renderdoc" "${TP2}/fidelityfx/include" "${TP}/tracy/public")
 target_link_libraries(moteur PRIVATE fmt::fmt xxhash xbyak::xbyak libzstd_static)
+
+# AMD FSR SDK 2.4 API headers (MIT, Kits/FidelityFX): enables AMD's official signed Vulkan runtime
+# (amd_fidelityfx_loader_vk.dll + amd_fidelityfx_upscaler_vk.dll / amd_fidelityfx_framegeneration_vk.dll)
+# for FSR 4.1.2 AI Upscaling on RX 9000 / FSR 3.1 on older GPUs and FSR Frame Generation.
+set(KYTY_FSR_SDK "${CMAKE_CURRENT_SOURCE_DIR}/../build/fsr-sdk" CACHE PATH
+    "AMD FSR SDK 2 (its Kits/FidelityFX headers) for AMD's FSR runtime")
+if (EXISTS "${KYTY_FSR_SDK}/Kits/FidelityFX/api/include/ffx_api.h")
+	message(STATUS "AMD FSR SDK 2 headers found at ${KYTY_FSR_SDK} (KYTY_FRAMEGEN_FSR=1)")
+	set_property(SOURCE "${KYTY_SOURCE_DIR}/local/frame-gen.cpp" APPEND PROPERTY
+	             INCLUDE_DIRECTORIES "${KYTY_FSR_SDK}/Kits/FidelityFX")
+	set_property(SOURCE "${KYTY_SOURCE_DIR}/local/frame-gen.cpp" APPEND PROPERTY
+	             COMPILE_DEFINITIONS KYTY_FRAMEGEN_FSR=1 _WINDOWS)
+endif()
 
 # Launcher helper. Only the two offline operations used by Shaders.ps1.
 add_executable(archshaders EXCLUDE_FROM_ALL ../tools/packaging/archshaders.cpp

@@ -45,7 +45,7 @@ foreach ($n in 'complet','depart','essentiel') {
     if ($LASTEXITCODE -ne 0) { throw "Invalid hints: $n" }
 }
 $M = Join-Path $Vers 'moteur'
-[void](New-Item -ItemType Directory -Force "$M\libs","$M\outils","$M\dll","$M\shaders","$M\icones\clavier","$M\icones\xbox","$M\ui\fonts","$M\ui\assets","$M\webview2","$Vers\nvidia","$Vers\donnees")
+[void](New-Item -ItemType Directory -Force "$M\libs","$M\outils","$M\dll","$M\shaders","$M\icones\clavier","$M\icones\xbox","$M\ui\fonts","$M\ui\assets","$M\webview2","$Vers\nvidia","$Vers\amd","$Vers\donnees")
 
 $binDir = Join-Path $Msys2 'ucrt64\bin'
 if (Test-Path -LiteralPath $binDir) { $env:PATH = "$binDir;$env:PATH" }
@@ -79,7 +79,7 @@ foreach ($pair in @(
 }
 
 # 4. Launcher scripts, configs, shader hint tables, and custom button icons (all from repo)
-foreach ($n in 'Installer.ps1','Shaders.ps1','lang-erreurs.json','Jouer.ps1','Detecter.ps1','Reglages.ps1','Sortie.ps1','moteur.json','moteur-neuf.json','acb-image.txt','correctif-exe.json','jeu-dossiers.txt','Dossiers.ps1') {
+foreach ($n in 'Installer.ps1','Installer-AMD-FSR4.ps1','Shaders.ps1','lang-erreurs.json','Jouer.ps1','Detecter.ps1','Reglages.ps1','Sortie.ps1','moteur.json','moteur-neuf.json','acb-image.txt','correctif-exe.json','jeu-dossiers.txt','Dossiers.ps1') {
     Copy-Item (Join-Path $PSScriptRoot $n) $M -Force
 }
 foreach ($n in 'complet.hints','depart.hints','essentiel.hints','ordinaux.txt','pass-states.json') {
@@ -138,9 +138,9 @@ if (Test-Path -LiteralPath $agcPath) {
     [IO.File]::WriteAllText($mnPath, $mnTxt, (New-Object Text.UTF8Encoding $false))
 }
 
-# 9. Safety check: zero game files, zero NVIDIA binaries, zero converted guest binaries
+# 9. Safety check: zero game files, zero NVIDIA/AMD proprietary binaries, zero converted guest binaries
 $ko = @(Get-ChildItem $Vers -Recurse -File | Where-Object {
-    $_.Name -match '^(DSRemake.*|eboot\.bin|nvngx.*|sl\..*\.dll|NvLowLatency.*)$' -or $_.Name -like '*.guest.prx'
+    $_.Name -match '^(DSRemake.*|eboot\.bin|nvngx.*|sl\..*\.dll|NvLowLatency.*|amd_fidelityfx_.*\.dll)$' -or $_.Name -like '*.guest.prx'
 })
 if ($ko.Count -gt 0) { throw "Forbidden files in release output: $($ko.Name -join ', ')" }
 

@@ -16,6 +16,7 @@
 #include "graphics/host_gpu/renderer/pipeline/pipelineBinaries.h"
 #include "graphics/host_gpu/renderer/pipeline/pipelineCacheBlobs.h"
 #include "graphics/host_gpu/renderer/pipeline/shaderReadObserver.h"
+#include "graphics/host_gpu/renderer/pipeline/shaderReserve.h"
 #include "graphics/host_gpu/renderer/render.h"
 #include "graphics/host_gpu/renderer/renderContext.h"
 #include "graphics/shader/recompiler/ShaderRecompiler.h"
@@ -5002,6 +5003,7 @@ void PipelineCache::ReportSession() {
 
 void PipelineCache::StopWarmup() {
 	m_warmup_stop.store(true, std::memory_order_relaxed);
+	ShaderReserve::Stop();
 	if (m_warmup_thread.joinable()) m_warmup_thread.join();
 }
 
@@ -5132,6 +5134,11 @@ PipelineCache::PipelineCache(GraphicContext& graphics)
 	InitializeDriverCache();
 	// Not in the static precompile: a shell that ran the game passes its KYTY_SHADER_WARMUP(_ONLY) on.
 #ifndef KYTY_STATIC_PRECOMPILE
+	if (const char* only = std::getenv("KYTY_SHADER_WARMUP_ONLY"); only == nullptr || std::string_view(only) != "1") {
+		auto fillers = m_driver_cache_path;
+		if (!fillers.empty()) fillers.replace_extension(".reserve.bin");
+		ShaderReserve::Start(m_graphics, fillers, StoreSignature(m_graphics, m_graphics.device));
+	}
 	PipelineCacheLog("Shader prefetch: forms {} (KYTY_PREFETCH_FORMS={})",
 	                 PrefetchForms() ? "as the static store holds them" : "portable where the game translates them",
 	                 PrefetchForms() ? 1 : 0);
@@ -5471,6 +5478,7 @@ void PipelineCache::SceneLoop(uint64_t compute_video) {
 		}
 		if (const auto generation = SceneTags::Generation(); generation != seen) {
 			seen = generation;
+			ShaderReserve::WorldLoads();
 			if (::kyty_local_speculate_mode.load(std::memory_order_relaxed) == 4) {
 				// (Mode 4) At every scene change the plans pinned for the ahead pool's programs that no lookup released (WarmScene
 				// runs only for a scene not warmed yet: the last warmed scene's, or a scene's on a return to it, would stay).

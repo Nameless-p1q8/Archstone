@@ -61,14 +61,34 @@ __attribute__((sysv_abi)) void* CopieDuJeu(void* destination, const void* source
 	return MoveBytes(destination, source, size);
 }
 
-constexpr std::size_t   Offset = 0x10000 + 0x3c36, Taille = 2048;   // .elf0 commence a 0x10000
-constexpr std::uint64_t Empreinte = 0xe654325b8be848a9ull;          // libc.prx de la 01.007.000
+struct SiteCopie {
+	std::size_t   offset;
+	std::size_t   taille;
+	std::uint64_t empreinte;
+	const char*   version;
+};
+// .elf0 commence a 0x10000 ; empreintes XXH3_64bits de memmove dans libc.prx (01.007.000 et 01.005.000)
+constexpr std::array<SiteCopie, 2> Sites {{
+    {0x10000 + 0x3c36, 2048, 0xe654325b8be848a9ull, "01.007.000"},
+    {0x10000 + 0x3d06, 1705, 0xc4be692ee02e9f77ull, "01.005.000"},
+}};
 bool g_pose = false;
 
 void Poser(HMODULE module) {
 	if (g_pose || module == nullptr) return;
-	auto* corps = reinterpret_cast<unsigned char*>(module) + Offset;
-	if (XXH3_64bits(corps, Taille) != Empreinte) { std::fprintf(stderr, "[copie-jeu] refuse : code inattendu, copie d'origine gardee\n"); std::fflush(stderr); return; }
+	auto* base = reinterpret_cast<unsigned char*>(module);
+	unsigned char* corps = nullptr;
+	const char* version = nullptr;
+	for (const auto& s : Sites) {
+		MEMORY_BASIC_INFORMATION mbi {};
+		if (VirtualQuery(base + s.offset, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) continue;
+		if (XXH3_64bits(base + s.offset, s.taille) == s.empreinte) {
+			corps = base + s.offset;
+			version = s.version;
+			break;
+		}
+	}
+	if (corps == nullptr) { std::fprintf(stderr, "[copie-jeu] refuse : code inattendu, copie d'origine gardee\n"); std::fflush(stderr); return; }
 	std::array<unsigned char, 13> saut {0x5d, 0x48, 0xb8};   // pop rbp ; mov rax, fonction ; jmp rax
 	const auto f = reinterpret_cast<std::uint64_t>(&CopieDuJeu);
 	std::memcpy(saut.data() + 3, &f, sizeof f); saut[11] = 0xff; saut[12] = 0xe0;
@@ -78,7 +98,7 @@ void Poser(HMODULE module) {
 	VirtualProtect(corps, saut.size(), avant, &ignore);
 	FlushInstructionCache(GetCurrentProcess(), corps, saut.size());
 	g_pose = true;
-	std::fprintf(stderr, "[copie-jeu] posee : les grandes copies du jeu previennent le moteur\n"); std::fflush(stderr);
+	std::fprintf(stderr, "[copie-jeu] posee (%s) : les grandes copies du jeu previennent le moteur\n", version); std::fflush(stderr);
 }
 
 struct Nom { USHORT longueur, maximum; PWSTR texte; };

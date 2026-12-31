@@ -97,6 +97,12 @@ bool InterpolationRequested() {
 	}();
 	return requested;
 #elif defined(_WIN32)
+	// When the user explicitly selects AMD's FSR SDK 2 / 1.1.4 runtime swapchain FG
+	// (KYTY_FRAMEGEN_BACKEND=fsr), let frame-gen.cpp handle it instead of built-in FSR 3.0.
+	if (const char* backend = std::getenv("KYTY_FRAMEGEN_BACKEND");
+	    backend != nullptr && std::string_view(backend) == "fsr") {
+		return false;
+	}
 	return ReglagesVif::GenFsr(); // [f1-direct]
 #else
 	return false;

@@ -139,15 +139,37 @@ extern "C" __attribute__((used)) int Aps5SauterOmbre(const unsigned char* contex
 
 bool Poser() {
     auto* base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
-    constexpr uint32_t kSite = 0xa20f03, kSuite = 0xa20f0b, kSuivante = 0xa20ed0, kPlace = 0x3b71100;
-    constexpr unsigned char site[] {0x4a, 0x8b, 0x84, 0xe2, 0xf8, 0x0d, 0x00, 0x00, 0xc5, 0xf8, 0x57, 0xc0};
-    constexpr unsigned char suivante[] {0x48, 0x8b, 0x85, 0x20, 0xfe, 0xff, 0xff, 0x48, 0x8b, 0x95, 0x10, 0xfe, 0xff, 0xff, 0x49, 0xff, 0xc4};
+    struct VersionOmbres {
+        uint32_t site, suite, suivante, place;
+        unsigned char suivanteOctets[17];
+    };
+    constexpr unsigned char siteOctets[] {0x4a, 0x8b, 0x84, 0xe2, 0xf8, 0x0d, 0x00, 0x00, 0xc5, 0xf8, 0x57, 0xc0};
+    constexpr std::array<VersionOmbres, 2> versions {{
+        // 01.007.000
+        {0xa20f03, 0xa20f0b, 0xa20ed0, 0x3b71100,
+         {0x48, 0x8b, 0x85, 0x20, 0xfe, 0xff, 0xff, 0x48, 0x8b, 0x95, 0x10, 0xfe, 0xff, 0xff, 0x49, 0xff, 0xc4}},
+        // 01.005.000 (kPlace dans le bourrage executable en fin de .elf0, avant GpuPagesAtLoad a 0x1f14f00)
+        {0xa02ed3, 0xa02edb, 0xa02ea0, 0x1f14800,
+         {0x48, 0x8b, 0x85, 0xe0, 0xfd, 0xff, 0xff, 0x48, 0x8b, 0x95, 0xd0, 0xfd, 0xff, 0xff, 0x49, 0xff, 0xc4}},
+    }};
+    const VersionOmbres* v = nullptr;
     MEMORY_BASIC_INFORMATION page {};
-    if (base == nullptr || ::VirtualQuery(base + kSite, &page, sizeof(page)) == 0 || page.State != MEM_COMMIT || std::memcmp(base + kSite, site, sizeof(site)) != 0 ||
-        std::memcmp(base + kSuivante, suivante, sizeof(suivante)) != 0 || ::VirtualQuery(base + kPlace, &page, sizeof(page)) == 0 || page.State != MEM_COMMIT) {
+    if (base != nullptr) {
+        for (const auto& cand : versions) {
+            if (::VirtualQuery(base + cand.site, &page, sizeof(page)) != 0 && page.State == MEM_COMMIT &&
+                std::memcmp(base + cand.site, siteOctets, sizeof(siteOctets)) == 0 &&
+                std::memcmp(base + cand.suivante, cand.suivanteOctets, sizeof(cand.suivanteOctets)) == 0 &&
+                ::VirtualQuery(base + cand.place, &page, sizeof(page)) != 0 && page.State == MEM_COMMIT) {
+                v = &cand;
+                break;
+            }
+        }
+    }
+    if (v == nullptr) {
         std::fprintf(stderr, "[ombres] code du jeu non reconnu : les ombres des lampes restent calculees a chaque image\n");
         return false;
     }
+    const uint32_t kSite = v->site, kSuite = v->suite, kSuivante = v->suivante, kPlace = v->place;
     for (int i = 0; i < 0x80; i++) { if (base[kPlace + i] != 0) { return false; } }
     std::vector<unsigned char> c;
     const auto octets = [&](std::initializer_list<int> l) { for (const int v: l) { c.push_back(static_cast<unsigned char>(v)); } };

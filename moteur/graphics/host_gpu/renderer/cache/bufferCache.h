@@ -68,6 +68,9 @@ public:
 	// The staging ring's size (KYTY_STAGING_MB).
 	[[nodiscard]] uint64_t StagingSize() const { return m_staging_buffer.Size(); }
 	[[nodiscard]] bool TryInvalidateCpuWriteWindow(uint64_t fault, uint64_t begin, uint64_t size);
+	[[nodiscard]] WindowAnswer WriteWindowSoon(uint64_t fault, uint64_t begin, uint64_t size, const TrackingSpinLock*& held);
+	[[nodiscard]] bool         WindowsLetGo() const noexcept;
+	void                       GiveWayToImages() const noexcept;
 	void                   ReadMemory(uint64_t vaddr, uint64_t size, bool is_write = false);
 	[[nodiscard]] Buffer&  GetBuffer(BufferId id) { return m_slot_buffers[id]; }
 	[[nodiscard]] Buffer* GetBufferIfLive(BufferId id) {

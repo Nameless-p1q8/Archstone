@@ -100,6 +100,7 @@ inline constexpr BaseValue BaseValues[] = {
     {"table_upload", 1},      {"plan_preload_use", 1},    {"pipeline_key_ids", 1},
     {"prefetch_forms", 1},
     {"table_needed_only", 1}, {"light_ahead", 1},
+    {"shader_reserve", 120},  {"empty_handed", 1},        {"page_patience", 200},   {"table_store_formats", 1},
 };
 
 // A base switch's value while the weave runs (0 for any other name).
@@ -112,6 +113,12 @@ inline constexpr int64_t BaseValueOf(const char* name) noexcept {
 // A base switch's value as the weave stands now.
 inline int64_t BaseDefault(const char* name) noexcept {
 	return Weave::Enabled() ? BaseValueOf(name) : 0;
+}
+
+// Its value for what is decided once, before the weave starts: its variable's, else the base's where the weave will run.
+inline int64_t AtStart(const char* name) {
+	const char* const set = std::getenv(Variable(name).c_str());
+	return set != nullptr && *set != '\0' ? std::strtoll(set, nullptr, 10) : Weave::Predicted() ? BaseValueOf(name) : 0;
 }
 
 inline std::atomic<int64_t>& FindBase(const char* name) {
