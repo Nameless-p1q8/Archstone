@@ -6184,9 +6184,11 @@ void PipelineCache::InitializeDriverCache() {
 				if (SaveDriverCache(m_driver_cache, m_driver_cache_path, m_driver_cache_saved_size)) main_saved = done;
 				main_at = std::chrono::steady_clock::now();
 			}
-			// The pipelines kept of this session's compiles (none: nothing written), as both caches settle.
-			if (m_played != nullptr && settled(m_main_pipeline_last_done, played_at) &&
-			    settled(m_table_pipeline_last_done, played_at)) {
+			// The pipelines kept of this session's compiles (none: nothing written), as both caches settle, or every
+			// SmallSaveSeconds during active play so AMD Windows sessions do not lose newly compiled pipelines.
+			if (m_played != nullptr &&
+			    ((settled(m_main_pipeline_last_done, played_at) && settled(m_table_pipeline_last_done, played_at)) ||
+			     std::chrono::steady_clock::now() - played_at >= std::chrono::seconds(SmallSaveSeconds))) {
 				(void)m_played->Save();
 				m_played->ReportChanged();
 				played_at = std::chrono::steady_clock::now();

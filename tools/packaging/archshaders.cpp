@@ -2,6 +2,7 @@
 #include "static-seeds.h"
 #include "shader-hints.h"
 #include <cstdio>
+#include <cwchar>
 #include <string_view>
 #include <exception>
 
@@ -16,6 +17,7 @@ int wmain(int argc, wchar_t** argv) try {
         auto* value = argv[i + 1];
         if (key == L"--game") make.game = value;
         else if (key == L"--states") make.states = value;
+        else if (key == L"--stages") make.stages.assign(value, value + std::wcslen(value));
         else if (key == L"--make-seeds") make.out = value;
         else if (key == L"--seeds") seeds = value;
         else if (key == L"--apply-hints") hints = value;

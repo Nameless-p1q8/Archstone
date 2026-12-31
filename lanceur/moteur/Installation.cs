@@ -508,8 +508,15 @@ sealed partial class Fenetre : Form {
   static long[] Poids(string d) { long n = 0, o = 0; try { foreach (string f in Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)) { n++; o += new FileInfo(f).Length; } } catch (IOException) { } catch (UnauthorizedAccessException) { } return new[] { n, o }; }
   static string Taille(long o) { return o > 1 << 30 ? (o / 1073741824.0).ToString("0.0") + " GB" : (o / 1048576.0).ToString("0.0") + " MB"; }
   static Process Jeu() {
+    string prepDir = Path.Combine(Depart.Ecriture, @"donnees\shaders-travail\");
     foreach (Process p in Process.GetProcessesByName("DSRemake")) {
-      try { if (!p.HasExited) return p; }
+      try {
+        if (p.HasExited) continue;
+        string fn = null;
+        try { fn = p.MainModule.FileName; } catch (Exception) { }
+        if (fn != null && fn.StartsWith(prepDir, StringComparison.OrdinalIgnoreCase)) continue;
+        return p;
+      }
       catch (System.ComponentModel.Win32Exception) { return p; }
       catch (InvalidOperationException) { continue; }
     }

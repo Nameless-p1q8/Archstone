@@ -22,13 +22,23 @@ try{
  foreach($outilRequis in 'archshaders.exe','archcharge.exe','libSceAgcDriver.prx','ordinaux.txt','pass-states.json',$emp){
   if(!(Test-Path -LiteralPath "$Outil\$outilRequis" -PathType Leaf)){ throw (L 'incomplete_file' @($outilRequis)) }
  }
- if(@(Get-Process DSRemake -ErrorAction SilentlyContinue | Where-Object { $_.HasExited -ne $true }).Count){ throw (L 'game_running') }
+ $travPrefix=([IO.Path]::GetFullPath($Trav).TrimEnd('\')+'\')
+ $jeuxEnCours=@(Get-Process DSRemake -ErrorAction SilentlyContinue | Where-Object {
+  if($_.HasExited){ return $false }
+  $p=$null; try{ $p=$_.Path }catch{}
+  if($p -and $p.StartsWith($travPrefix,[StringComparison]::OrdinalIgnoreCase)){ return $false }
+  return $true
+ })
+ if($jeuxEnCours.Count){ throw (L 'game_running') }
  Dire (L 'sh_read') 0
  $fab=[IO.File]::ReadAllText("$Jeu\fabrique.json") | ConvertFrom-Json
  $pj=[IO.File]::ReadAllText("$($fab.app0)\sce_sys\param.json"); $tid=[regex]::Match($pj,'"titleId"\s*:\s*"([^"]+)"').Groups[1].Value; if(!$tid){$tid='PPSA01341'}; $ver=[regex]::Match($pj,'"contentVersion"\s*:\s*"([^"]+)"').Groups[1].Value; if(!$ver){$ver='01.007.000'}; $id="${tid}_${ver}"
  $versionOutil=(Get-FileHash -LiteralPath "$Outil\libSceAgcDriver.prx").Hash
- $versionSelection=(Get-FileHash -LiteralPath "$Outil\$emp").Hash
- $repriseCle="verified-1|$versionOutil|$versionSelection|$id|$(if($Tout){'tout'}else{'essentiel'})|$($fab.exe)"
+ $versionSelection=if($ver -eq '01.007.000'){(Get-FileHash -LiteralPath "$Outil\$emp").Hash}else{"seeds-$ver"}
+ # Run the precompiler under the game executable's filename (DSRemake.exe): AMD's Windows Vulkan driver
+ # (amdvlk64.dll) hashes the process .exe name into vkGetPipelineKeyKHR / binary keys while keeping the
+ # global device signature identical, so running as archcharge.exe yields 0% static cache hits in DSRemake.exe.
+ $repriseCle="verified-2-dsremake|$versionOutil|$versionSelection|$id|$(if($Tout){'tout'}else{'essentiel'})|$($fab.exe)"
  $reprise=$false
  if(Test-Path -LiteralPath $Trav){
   $ancien=Join-Path $Trav 'j'
@@ -51,27 +61,46 @@ try{
  Copy-Item -LiteralPath "$Outil\libSceAgcDriver.prx" -Destination "$Trav\libs" -Force
  Get-ChildItem -LiteralPath "$Moteur\dll" -Filter *.dll -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Trav -Force }
  Get-ChildItem -LiteralPath "$Outil" -Filter *.dll -File | Where-Object { !(Test-Path -LiteralPath (Join-Path $Trav $_.Name)) } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Trav }
- Copy-Item -LiteralPath "$Outil\archcharge.exe" -Destination $Trav -Force
+ $prepExe="$Trav\DSRemake.exe"
+ Copy-Item -LiteralPath "$Outil\archcharge.exe" -Destination $prepExe -Force
  Copy-Item -LiteralPath "$($fab.app0)\sce_sys\param.json" "$Trav\app0\sce_sys" -Force
- # 1) la liste complete depuis la copie du joueur, 2) reduite par nos empreintes (saute si reprise valide)
+ # 1) la liste complete depuis la copie du joueur, 2) reduite par nos empreintes (01.007.000) ou graines directes (01.005.000)
  if(!$reprise){
-  $q1=Lancer "$Outil\archshaders.exe" @('--game',"`"$($fab.app0)`"",'--make-seeds',"`"$Trav\tout.seeds`"",'--states',"`"$Outil\pass-states.json`"") "$Trav\j\liste"; $w=[Diagnostics.Stopwatch]::StartNew(); while(!$q1.WaitForExit(500)){ Dire (L 'sh_read') ([math]::Min(.04,$w.Elapsed.TotalSeconds/2000)) | Out-Null }
-  if($q1.ExitCode){ throw (L 'sh_list_fail' @($q1.ExitCode)) }
-  $q2=Lancer "$Outil\archshaders.exe" @('--game',"`"$($fab.app0)`"",'--seeds',"`"$Trav\tout.seeds`"",'--apply-hints',"`"$Outil\$emp`"",'--out',"`"$Trav\choix.seeds`"") "$Trav\j\choix"; $q2.WaitForExit(); if($q2.ExitCode){ throw (L 'sh_sel_fail' @($q2.ExitCode)) }
+  if($ver -eq '01.007.000'){
+   $q1=Lancer "$Outil\archshaders.exe" @('--game',"`"$($fab.app0)`"",'--make-seeds',"`"$Trav\tout.seeds`"",'--states',"`"$Outil\pass-states.json`"") "$Trav\j\liste"; $w=[Diagnostics.Stopwatch]::StartNew(); while(!$q1.WaitForExit(500)){ Dire (L 'sh_read') ([math]::Min(.04,$w.Elapsed.TotalSeconds/2000)) | Out-Null }
+   if($q1.ExitCode){ throw (L 'sh_list_fail' @($q1.ExitCode)) }
+   $q2=Lancer "$Outil\archshaders.exe" @('--game',"`"$($fab.app0)`"",'--seeds',"`"$Trav\tout.seeds`"",'--apply-hints',"`"$Outil\$emp`"",'--out',"`"$Trav\choix.seeds`"") "$Trav\j\choix"; $q2.WaitForExit(); if($q2.ExitCode){ throw (L 'sh_sel_fail' @($q2.ExitCode)) }
+  } else {
+   $stagesArg=if($Tout){'cs,gfx'}else{'cs'}
+   $q1=Lancer "$Outil\archshaders.exe" @('--game',"`"$($fab.app0)`"",'--make-seeds',"`"$Trav\choix.seeds`"",'--states',"`"$Outil\pass-states.json`"",'--stages',$stagesArg) "$Trav\j\liste"; $w=[Diagnostics.Stopwatch]::StartNew(); while(!$q1.WaitForExit(500)){ Dire (L 'sh_read') ([math]::Min(.04,$w.Elapsed.TotalSeconds/2000)) | Out-Null }
+   if($q1.ExitCode){ throw (L 'sh_list_fail' @($q1.ExitCode)) }
+  }
  }
  # memes reglages que le jeu, sinon les programmes ne seraient pas reconnus
- foreach($ligne in [IO.File]::ReadAllLines("$Racine\donnees\journaux\preparation.txt")){ $cle,$val=$ligne.TrimStart([char]0xfeff) -split '=',2; if($cle -match '^(KYTY|APS5|ARCHSTONE|ANYPS5)_' -and $cle -notmatch 'DLSS|UPSCALER|HITCH|WARMUP|LOG|ESSAI|GEL'){ [Environment]::SetEnvironmentVariable($cle,$val,'Process') } }
- $env:KYTY_PRECOMPILE_CLAIMS="$Trav\_PipelineCache\claims"; $env:KYTY_PRECOMPILE_STUCK="$Trav\bloques.txt"; $env:KYTY_PRECOMPILE_SHARD_CAP='210'; $env:ARCHSTONE_GEL='0'
+ if(Test-Path -LiteralPath "$Racine\donnees\journaux\preparation.txt" -PathType Leaf){
+  foreach($ligne in [IO.File]::ReadAllLines("$Racine\donnees\journaux\preparation.txt")){ $cle,$val=$ligne.TrimStart([char]0xfeff) -split '=',2; if($cle -match '^(KYTY|APS5|ARCHSTONE|ANYPS5)_' -and $cle -notmatch 'DLSS|UPSCALER|HITCH|WARMUP|LOG|ESSAI|GEL'){ [Environment]::SetEnvironmentVariable($cle,$val,'Process') } }
+ }
+ $hasNvidia=$false; try{ $hasNvidia=@(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.Name -match 'NVIDIA' }).Count -gt 0 }catch{}
+ $env:KYTY_PRECOMPILE_CLAIMS="$Trav\_PipelineCache\claims"; $env:KYTY_PRECOMPILE_STUCK="$Trav\bloques.txt"; $env:KYTY_PRECOMPILE_SHARD_CAP=$(if($hasNvidia){'210'}else{'0'}); $env:ARCHSTONE_GEL='0'
  $ord=([IO.File]::ReadAllText("$Outil\ordinaux.txt")).Trim().Split(' '); $coeurs=[Environment]::ProcessorCount; $fils=2; $fois=[math]::Max(1,[int][math]::Floor($coeurs/2)); $ram=8; try{ $ram=(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory/1MB }catch{}; $fois=[math]::Min($fois,[math]::Max(1,[int][math]::Floor($ram/1.5))); if($fois -gt 12){$fois=12}
- function Fabrique([string]$demande,[string]$nom){ $env:ARCHSTONE_PREPARE=$demande; $env:__GL_SHADER_DISK_CACHE_PATH="$Trav\nv\$nom"; [void](New-Item -ItemType Directory -Force "$Trav\nv\$nom"); Lancer "$Trav\archcharge.exe" (@('libs')+$ord+@('0','0','600000')) "$Trav\j\$nom" }
+ function Fabrique([string]$demande,[string]$nom){ $env:ARCHSTONE_PREPARE=$demande; $env:__GL_SHADER_DISK_CACHE_PATH="$Trav\nv\$nom"; [void](New-Item -ItemType Directory -Force "$Trav\nv\$nom"); Lancer $prepExe (@('libs')+$ord+@('0','0','600000')) "$Trav\j\$nom" }
+ # Dry-run plan deduplicates identical pipelines across shards (saves ~34% of compiles).
+ $planF="$Trav\plan.bin"
+ if(!(Test-Path -LiteralPath $planF -PathType Leaf)){
+  $planThreads=[math]::Max(2,[math]::Min(14,$coeurs - 2))
+  $qp=Fabrique "$Trav\choix.seeds|0|1|$planThreads|$planF|1" 'plan'
+  while(!$qp.WaitForExit(500)){ Dire (L 'sh_read') 0.045 | Out-Null }
+  if($qp.ExitCode -or !(Test-Path -LiteralPath $planF -PathType Leaf)){ Remove-Item -LiteralPath $planF -Force -ErrorAction SilentlyContinue; $planF='' }
+ }
  $doneDir="$Trav\_PipelineCache\done"; [void](New-Item -ItemType Directory -Force $doneDir)
- $n=if($Tout){144}else{36}; $etages=6; $total=$n; $faits=0; $termines=0; $mauvais=0; $premierEchec=$null; $file=New-Object Collections.Queue; for($i=0;$i -lt $n;$i++){ $file.Enqueue(@($i,$n)) }; $actifs=@(); $w=[Diagnostics.Stopwatch]::StartNew()
+ $n=if($Tout){if($ver -eq '01.007.000'){144}else{96}}else{36}; $etages=6; $total=$n; $faits=0; $termines=0; $mauvais=0; $premierEchec=$null; $file=New-Object Collections.Queue; for($i=0;$i -lt $n;$i++){ $file.Enqueue(@($i,$n)) }; $actifs=@(); $w=[Diagnostics.Stopwatch]::StartNew()
  while($file.Count -or $actifs.Count){
   while($file.Count -and $actifs.Count -lt $fois){
    $m=$file.Dequeue(); $tag="m$($m[0])-$($m[1])"; $marqueDone=Join-Path $doneDir "$tag.ok"; $marqueSplit=Join-Path $doneDir "$tag.split"
    if($reprise -and (Test-Path -LiteralPath $marqueDone -PathType Leaf)){ $faits++; $termines++; continue }
    if($reprise -and (Test-Path -LiteralPath $marqueSplit -PathType Leaf) -and $m[1] -lt 6000){ $faits++; $total+=2; $file.Enqueue(@($m[0],(2*$m[1]))); $file.Enqueue(@(($m[0]+$m[1]),(2*$m[1]))); continue }
-   $actifs+=[pscustomobject]@{p=(Fabrique "$Trav\choix.seeds|$($m[0])|$($m[1])|$fils||0" $tag);journal=$tag;i=$m[0];n=$m[1]}
+   $essais=if($m.Count -ge 3){$m[2]}else{0}
+   $actifs+=[pscustomobject]@{p=(Fabrique "$Trav\choix.seeds|$($m[0])|$($m[1])|$fils|$planF|0" $tag);journal=$tag;i=$m[0];n=$m[1];essais=$essais}
   }
   if(!$actifs.Count){ continue }
   Start-Sleep -Milliseconds 120
@@ -94,6 +123,8 @@ try{
    if($code -eq 3 -and $a1.n -lt 6000){
     [IO.File]::WriteAllText((Join-Path $doneDir "$($a1.journal).split"),'1')
     $total+=2; $file.Enqueue(@($a1.i,(2*$a1.n))); $file.Enqueue(@(($a1.i+$a1.n),(2*$a1.n)))
+   } elseif($code -eq 4 -and $a1.essais -lt 3){
+    $total++; $file.Enqueue(@($a1.i,$a1.n,($a1.essais+1)))
    } else {
     $termines++
     if($code -eq 0){ [IO.File]::WriteAllText((Join-Path $doneDir "$($a1.journal).ok"),'1') }
