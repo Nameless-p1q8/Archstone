@@ -20,7 +20,7 @@
 namespace {
 
 constexpr size_t kExeOffset = 0x10000;     // RVA exe = RVA eboot + 0x10000 (.elf0)
-constexpr size_t kSite      = 0x9e4b33;    // 01.007.000
+constexpr size_t kSites[]   = {0x9e4b33, 0x9c6b83};   // 01.007.000, 01.005.000
 // Motif de Kyty (CreateCheck) : l'appel, son test, l'allocation de 0x88 o et l'appel du constructeur.
 constexpr int kPattern[] = {0xe8, -1, -1, -1, -1, 0x84, 0xc0, 0x74, -1, 0xbf, 0x88, 0x00, 0x00, 0x00,
                             0xe8, -1, -1, -1, -1, 0x48, 0x89, 0xc7, 0x49, 0x89, 0xc7, 0xe8};
@@ -51,15 +51,24 @@ void Install() {
             break;
         }
     }
-    if (elf0Va != kExeOffset || elf0Size < kSite + sizeof(kPattern) / sizeof(kPattern[0])) {
+    constexpr size_t kPatLen = sizeof(kPattern) / sizeof(kPattern[0]);
+    if (elf0Va != kExeOffset || elf0Size < kSites[1] + kPatLen) {
         return Refuse("section .elf0 inattendue");
     }
-    unsigned char* site = base + kExeOffset + kSite;
-    for (size_t i = 0; i < sizeof(kPattern) / sizeof(kPattern[0]); i++) {
-        if (kPattern[i] >= 0 && site[i] != static_cast<unsigned char>(kPattern[i])) {
-            return Refuse("octets differents du motif de Kyty (pas le build 01.007.000)");
+    size_t matchedSite = 0;
+    for (const size_t cand : kSites) {
+        if (elf0Size < cand + kPatLen) continue;
+        unsigned char* p = base + kExeOffset + cand;
+        bool ok = true;
+        for (size_t i = 0; i < kPatLen; i++) {
+            if (kPattern[i] >= 0 && p[i] != static_cast<unsigned char>(kPattern[i])) { ok = false; break; }
         }
+        if (ok) { matchedSite = cand; break; }
     }
+    if (matchedSite == 0) {
+        return Refuse("octets differents du motif de Kyty (ni 01.007.000 ni 01.005.000)");
+    }
+    unsigned char* site = base + kExeOffset + matchedSite;
     DWORD old = 0;
     if (::VirtualProtect(site, sizeof(kTaken), PAGE_EXECUTE_READWRITE, &old) == 0) { return Refuse("VirtualProtect"); }
     std::memcpy(site, kTaken, sizeof(kTaken));
@@ -69,7 +78,7 @@ void Install() {
     std::fprintf(stderr,
                  "[super-res] pose : le renderer cree son objet SuperResolution (exe+0x%llx), le mode Performance "
                  "demandera le mode d'affichage 5 (PSSR -> notre upscaler)\n",
-                 static_cast<unsigned long long>(kExeOffset + kSite));
+                 static_cast<unsigned long long>(kExeOffset + matchedSite));
     std::fflush(stderr);
 }
 
