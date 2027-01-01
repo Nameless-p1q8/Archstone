@@ -70,7 +70,7 @@ To build from source, see [BUILD.md](BUILD.md).
 
 ## Credits & License
 
-All foundational PC port, launcher, UI, and relinking work belongs to **[FateController/Archstone](https://github.com/FateController/Archstone)**, built upon **[AnyPS5](https://github.com/boykopovar/AnyPS5)**, **[KytyPS5](https://github.com/chenxiao07/KytyPS5)**, **[DevList1454/KytyPS5](https://github.com/DevList1454/KytyPS5)**, and **InoriRus's [Kyty](LICENSES/Kyty-MIT.txt)**.
+All foundational PC port, launcher, UI, and relinking work belongs to **[FateController/Archstone](https://github.com/FateController/Archstone)**, built on the **[AnyPS5](https://github.com/boykopovar/AnyPS5)** binary relinking/compatibility layer and the Vulkan graphics engine & shader recompiler from the PS5 emulators **[KytyPS5](https://github.com/chenxiao07/KytyPS5)**, **[DevList1454/KytyPS5](https://github.com/DevList1454/KytyPS5)**, and **InoriRus's [Kyty](LICENSES/Kyty-MIT.txt)**.
 
 Licensed under **GPL-2.0** — see [LICENSE](LICENSE), [CREDITS.md](CREDITS.md), and [LICENSES/](LICENSES/INDEX.md) for complete attribution and third-party notices.
 
