@@ -2000,6 +2000,9 @@ Presenter::Frame& Presenter::PrepareFrame(CommandBuffer& buffer, const ImageInfo
 	frame->scene    = FrameGen::TakeScene();
 	frame->menu     = FrameGen::TakeMenu();
 	frame->fg.valid = false;
+	if (FrameGen::FsrMarksHud()) {
+		FrameGen::NoteFlipAddress(image.info.data.address);
+	}
 	// (A menu shown alone at 16:9 gets no frames generated: the inputs are the whole wide output's.)
 	if (FrameGen::Enabled() && !frame->menu) {
 		FrameGen::PrepareInputs(m_impl->window.graphic_ctx, m_impl->renderer.GetTextureCache(),

@@ -16,6 +16,9 @@ using SrtMemorySync   = bool (*)(void* userdata, uint64_t address, uint64_t size
 using SrtMemorySpan = bool (*)(void*, uint64_t, uint32_t*, uint32_t count, bool clean);
 // The end of the guest mapping an address lies in (0: none).
 using SrtMappingEnd = uint64_t (*)(void*, uint64_t address);
+struct ResourceSnapshot;
+// (KYTY_FLAT_VOLUMES) Whether the texture bound at the program's image `index`, declared a volume, is shown as one (ShowFlatVolumes).
+using SrtFlatTexture = bool (*)(const ResourcePlan& program, const ResourceSnapshot& resources, uint32_t index);
 
 struct SrtRuntime {
 	std::span<const uint32_t> user_data;
@@ -26,6 +29,7 @@ struct SrtRuntime {
 	SrtMemorySync             sync_memory                = nullptr;
 	SrtMemorySpan             try_read_memory_span       = nullptr;
 	SrtMappingEnd             mapping_end                = nullptr; // (address probes: MaterializeResources)
+	SrtFlatTexture            flat_texture               = nullptr; // (null: none is shown so)
 };
 
 enum class RuntimeValueType { Any, Integer };

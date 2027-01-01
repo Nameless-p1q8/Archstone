@@ -1013,6 +1013,7 @@ FsrRuntimeUpscaler& TheRuntimeUpscaler(vk::Extent2D render, vk::Extent2D display
 // the wide output (KYTY_RENDER_ASPECT) as wide as that output: 5120x1440 at 32:9 and 1440, where FSR looked for a
 // 2560x1440 canvas, found none and generated the HUD too, which ghosted (issue #250).
 std::atomic<uint64_t> g_ui_canvas {0};
+std::atomic<uint64_t> g_ui_canvas_extent {0}; // packed (width << 32) | height when discovered from composite draw
 
 vk::Extent2D UiCanvasExtent() {
 	namespace Hd = ::Loader::DemonsSoulsHdOutput;
@@ -2451,8 +2452,13 @@ void PrepareInputs(GraphicContext& graphics, TextureCache& cache, CommandBuffer&
 		// one of its size used last, not the first registered there. Each change of state reported, up to 32.)
 		static int        state   = 0; // 1: copied, 2: unusable, 3: not in the cache
 		static uint32_t   reports = 0;
+		static uint32_t   misses  = 0;
 		static vk::Format format  = vk::Format::eUndefined; // the canvas's, from its first copy
-		const vk::Extent2D size  = UiCanvasExtent();
+		const uint64_t     packed = g_ui_canvas_extent.load(std::memory_order_relaxed);
+		const vk::Extent2D size   = packed != 0
+		                                ? vk::Extent2D {static_cast<uint32_t>(packed >> 32u),
+		                                                static_cast<uint32_t>(packed & 0xffffffffu)}
+		                                : UiCanvasExtent();
 		uint32_t           count = 0;
 		auto               id    = cache.FindImageAt(canvas, size.width, size.height, format, &count);
 		// (A canvas made again in another format - a game setting changed - is still the canvas: the one of its size used
@@ -2460,6 +2466,7 @@ void PrepareInputs(GraphicContext& graphics, TextureCache& cache, CommandBuffer&
 		if (!id && format != vk::Format::eUndefined) id = cache.FindImageAt(canvas, size.width, size.height, vk::Format::eUndefined, &count);
 		int                now   = 3;
 		if (id) {
+			misses = 0;
 			auto& ui = cache.GetImage(id);
 			now      = 2;
 			if (!IsDepthFormat(ui.backing.format)) {
@@ -2483,11 +2490,21 @@ void PrepareInputs(GraphicContext& graphics, TextureCache& cache, CommandBuffer&
 				            static_cast<int>(ui.backing.format), count, canvas);
 				std::fflush(stdout);
 			}
-		} else if (now != state && reports < 32) {
-			++reports;
-			std::printf("Frame generation: FSR HUD canvas at 0x%" PRIx64 " not in the texture cache as %ux%u (%u image(s) there)\n",
-			            canvas, size.width, size.height, count);
-			std::fflush(stdout);
+		} else {
+			if (now != state && reports < 32) {
+				++reports;
+				std::printf("Frame generation: FSR HUD canvas at 0x%" PRIx64 " not in the texture cache as %ux%u (%u image(s) there)\n",
+				            canvas, size.width, size.height, count);
+				std::fflush(stdout);
+			}
+			// If the game reallocated or resized its interface canvas (e.g. resolution/mode switch), clear it so
+			// ObserveFlipDrawForFsrHud re-discovers the live canvas automatically.
+			if (++misses >= 8) {
+				misses = 0;
+				format = vk::Format::eUndefined;
+				g_ui_canvas_extent.store(0, std::memory_order_relaxed);
+				g_ui_canvas.store(0, std::memory_order_relaxed);
+			}
 		}
 		state = now;
 	} else if ((g_fsr || g_fsr_native) && canvas == 0) {
@@ -2875,6 +2892,18 @@ bool FsrMarksHud() {
 	return g_fsr || g_fsr_native;
 }
 
+bool HasUiCanvas() {
+#ifdef KYTY_FRAMEGEN_FSR_HUD
+	return g_ui_canvas.load(std::memory_order_relaxed) != 0;
+#else
+	return false;
+#endif
+}
+
+bool FsrNeedsUiCanvas() {
+	return FsrMarksHud() && SceneNoted() && !HasUiCanvas();
+}
+
 const char* FsrName() {
 #ifdef KYTY_FRAMEGEN_FSR
 	if (g_fsr && g_fsr_state.fsr4.load(std::memory_order_relaxed)) return "FSR 4";
@@ -2904,6 +2933,21 @@ void NoteUiCanvas(uint64_t address) {
 	}
 #else
 	(void)address;
+#endif
+}
+
+void NoteUiCanvas(uint64_t address, vk::Extent2D extent) {
+#ifdef KYTY_FRAMEGEN_FSR_HUD
+	const uint64_t packed = (static_cast<uint64_t>(extent.width) << 32u) | extent.height;
+	g_ui_canvas_extent.store(packed, std::memory_order_relaxed);
+	if (g_ui_canvas.exchange(address, std::memory_order_relaxed) != address) {
+		std::printf("Frame generation: FSR HUD from the interface canvas at 0x%" PRIx64 " (%ux%u)\n", address,
+		            extent.width, extent.height);
+		std::fflush(stdout);
+	}
+#else
+	(void)address;
+	(void)extent;
 #endif
 }
 

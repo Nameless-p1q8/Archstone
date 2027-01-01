@@ -401,6 +401,7 @@ TextureCache::TextureCache(GraphicContext& graphics, CommandScheduler& scheduler
       m_readback_linear_images(Config::ReadbackLinearImagesEnabled()) {
 	m_image_granules.assign((ImageGranuleSpace >> ImageGranuleBits) / 64, 0);
 	(void)BlockClassOverlapReplaceOn(); // (its start-up line)
+	s_flat_volumes               = this;
 	g_report_cache               = this;
 	LiveCounters::g_image_report = [](const char* path) {
 		if (g_report_cache != nullptr) g_report_cache->WriteReport(path);
@@ -505,6 +506,7 @@ TextureCache::~TextureCache() {
 	for (auto& restore: m_offload_restores) (void)restore.release();
 	LiveCounters::g_image_report = nullptr;
 	g_report_cache               = nullptr;
+	s_flat_volumes               = nullptr;
 	m_slot_images.ForEach([&](ImageId id, const Image& image) {
 		if (image.registered) {
 			UnregisterImage(id);
@@ -1129,6 +1131,7 @@ bool TextureCache::GuestTextureRequest(BindingType type, const ImageInfo& info) 
 
 void TextureCache::NoteGuestAlias(const ImageInfo& requested, Image& kept) {
 	++m_guest_aliases;
+	m_alias_places |= AliasPlace(requested.data.address) | AliasPlace(kept.info.data.address);
 	kept.guest_alias = true;
 	m_alias_insert   = true; // (FindImage marks the image it inserts)
 	static std::atomic<uint32_t> reports {0};
@@ -3942,6 +3945,7 @@ ImageId TextureCache::ResolveOverlapReadOnly(ImageDesc& desc, bool exact_format,
 		const auto& requested      = merged ? m_slot_images[merged].info : desc.info;
 		const bool  safe_to_delete = frame - std::min(frame, cached.frame_accessed_last) > NumFramesBeforeRemoval;
 		if (requested.data.address == cached.info.data.address) {
+			if ((requested.type == Prospero::ImageType::kFlatVolume) != (cached.info.type == Prospero::ImageType::kFlatVolume)) return {};
 			if (requested.BlockExtent() != cached.info.BlockExtent() ||
 			    requested.bytes_per_block * requested.samples != cached.info.bytes_per_block * cached.info.samples) {
 				if (safe_to_delete) return {};
@@ -4412,7 +4416,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format, bool may_fai
 				view_mip                = -1;
 				view_layer              = -1;
 				const auto& merged_info = result ? m_slot_images[result].info : desc.info;
-				const auto  overlap     = ResolveOverlap(merged_info, desc.type, candidate, result);
+				const auto  overlap     = OverlapOf(merged_info, desc.type, candidate, result);
 				if (overlap.image) {
 					result     = overlap.image;
 					view_mip   = overlap.mip;
@@ -4468,13 +4472,14 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format, bool may_fai
 			if (!result) return {};
 			auto& inserted       = m_slot_images[result];
 			inserted.guest_alias = m_alias_insert;
+			m_alias_places |= AliasPlace(desc.info.data.address) * m_alias_insert; // (no branch: the function keeps its PGO profile)
 			m_alias_insert       = false;
 			if (m_buffer_cache.HasGpuDirtyBytes(inserted.info.data.address,
 			                                    inserted.info.data.size)) {
 				inserted.MarkBufferModified();
 			}
 		}
-		if (m_guest_aliases != 0 && desc.type != BindingType::Texture) {
+		if ((m_alias_places & AliasPlace(m_slot_images[result].info.data.address)) != 0 && desc.type != BindingType::Texture) {
 			FreeGuestAliases(result);
 		}
 		auto& image = m_slot_images[result];
@@ -5062,6 +5067,11 @@ void TextureCache::CommitGpuWrite(Image& image, bool keep_partial) {
 	Spec::NoteGpuWrite(image.info.data.address, image.info.data.size);
 }
 
+// (A copy shown as a volume, alone over its memory, doesn't stand for it: a clear kept in it alone would go with it.)
+static vk::Format OwnFormat(const ImageInfo& info) {
+	return info.type == Prospero::ImageType::kFlatVolume ? vk::Format::eUndefined : info.pixel_format;
+}
+
 bool TextureCache::ClearImageFromBuffer(CommandBuffer& command, uint64_t address, uint64_t size,
                                         uint32_t packed_clear) {
 	if (command.IsInvalid() || !GuestRange {address, size}.Valid()) {
@@ -5105,7 +5115,7 @@ bool TextureCache::ClearImageFromBuffer(CommandBuffer& command, uint64_t address
 	auto&          image = m_slot_images[selected];
 	vk::ClearValue clear {};
 	if (aspect == vk::ImageAspectFlagBits::eColor) {
-		if (!DecodeFilledColorClear(image.info.pixel_format, packed_clear, clear.color)) {
+		if (!DecodeFilledColorClear(OwnFormat(image.info), packed_clear, clear.color)) { // (else the fill goes to the buffer)
 			return false;
 		}
 	} else {
@@ -6692,6 +6702,7 @@ void TextureCache::RunGarbageCollector() {
 		RetireImage(item.second.id);
 		return true;
 	});
+	KeepFlatVolumes();
 	RetireStaleImages(tick);
 	// (KYTY_BLOCK_CLASS_OVERLAP_REPLACE: past its first 32 lines, the replacements since the last, every 60 flips.)
 	if (m_block_class_replaced != m_block_class_logged && tick >= m_block_class_tick + 60) {

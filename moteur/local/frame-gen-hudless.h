@@ -58,6 +58,11 @@ void BeforeFlipDraw(CommandBuffer& command, const RenderState& rendering, const 
 // Any translating thread (the table and native XPR paths), while HudlessCapturing(): `address` is a recent flip
 // image's and this frame's composite is still to come (the draw is left to the normal path).
 [[nodiscard]] bool IsFlipTarget(uint64_t address);
+// Recent flip image address lookup & version-independent FSR HUD canvas discovery from the final composite draw.
+void               NoteFlipAddress(uint64_t address);
+[[nodiscard]] bool IsRecentFlipTarget(uint64_t address);
+void               ObserveFlipDrawForFsrHud(CommandBuffer& command, const RenderState& rendering,
+                                            const DrawRenderState& state, std::span<const TextureBinding> images);
 
 // At the guest flip of `flip`, after PrepareInputs: the composite's HUD-less image goes with `inputs`.
 void PrepareHudless(FrameInputs& inputs, const Image& flip);

@@ -100,7 +100,7 @@ inline constexpr BaseValue BaseValues[] = {
     {"table_upload", 1},      {"plan_preload_use", 1},    {"pipeline_key_ids", 1},
     {"prefetch_forms", 1},
     {"table_needed_only", 1}, {"light_ahead", 1},
-    {"bda_span_cap", 4096},   {"levels_current", 1},      {"layers_at_once", 1},
+    {"bda_span_cap", 4096},   {"levels_current", 1},      {"layers_at_once", 1},    {"flat_volumes", 1},
     {"shader_reserve", 120},  {"empty_handed", 1},        {"page_patience", 200},   {"table_store_formats", 1},
 };
 

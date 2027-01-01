@@ -136,6 +136,9 @@ void SetStaticRect(float x0, float y0, float x1, float y1);
 [[nodiscard]] bool UsesFsr();
 // FSR generates frames, by the Windows backend or built in (Linux): the interface canvas is looked for (NoteUiCanvas).
 [[nodiscard]] bool FsrMarksHud();
+// Whether an interface canvas has been discovered for FSR HUD masking, or still needs discovery from a composite draw.
+[[nodiscard]] bool HasUiCanvas();
+[[nodiscard]] bool FsrNeedsUiCanvas();
 // FSR's frame generation as the KYTY_FPS_HUD panel names it: "FSR 4" once AMD's runtime generates with FSR 4 (FSR SDK 2
 // on a Radeon RX 9000), else "FSR 3".
 [[nodiscard]] const char* FsrName();
@@ -169,6 +172,7 @@ void RecordPrepare(GraphicContext& graphics, vk::CommandBuffer command, const Fr
 // output; FSR is told where the HUD is from its alpha, so that generated frames show the HUD of the game's frame
 // instead of moving it with the scene.
 void NoteUiCanvas(uint64_t address);
+void NoteUiCanvas(uint64_t address, vk::Extent2D extent);
 // Present thread, in the frame's present commands right after the game image is blitted into `backbuffer`
 // (transfer-destination layout, left so): FSR's HUD-less image of the frame, the backbuffer with the HUD darkened
 // (FSR then takes the HUD's pixels from the game's frame). Before the system overlay: that counts as HUD too.

@@ -1707,6 +1707,9 @@ bool RenderExecutor::ExecutePreparedDraw(uint64_t submit_id, CommandBuffer& buff
 	const bool hudless   = FrameGen::HudlessCapturing() && Spec::Current() == nullptr && !mesh_active &&
 	                       bindings.pixel.has_value();
 	const int  flip_slot = hudless ? FrameGen::FlipSlot(std::span {state.color_info, state.color_count}) : -1;
+	if (FrameGen::FsrNeedsUiCanvas() && Spec::Current() == nullptr && !mesh_active && bindings.pixel.has_value()) {
+		FrameGen::ObserveFlipDrawForFsrHud(buffer, rendering, state, bindings.pixel->images);
+	}
 	bool record_draw = false;
 #ifdef KYTY_LOCAL_VULKAN_RECORDING
 	const auto primitive = ucfg.GetPrimType();

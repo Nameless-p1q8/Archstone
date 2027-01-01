@@ -12,6 +12,9 @@
 #include "graphics/host_gpu/renderer/image/blitHelper.h"
 #include "graphics/host_gpu/renderer/image/image.h"
 #include "graphics/host_gpu/renderer/image/tiler.h"
+#include "graphics/shader/recompiler/ir/ResourceSnapshot.h"
+#include "graphics/shader/recompiler/ir/ShaderIR.h"
+#include "graphics/shader/shaderBindings.h"
 #include "speculation-state.h"
 
 #include <span>
@@ -42,6 +45,17 @@ public:
 	void WriteReport(const char* path);
 
 	enum class BindingType : uint8_t { Texture, Storage, RenderTarget, DepthTarget, VideoOut };
+
+	// KYTY_FLAT_VOLUMES (flatVolumes.cpp). FlatVolumes: what a materialization asks whether a 2D texture bound where a volume is
+	// declared is shown as one (SrtRuntime::flat_texture); null: off. TakeFlatVolumeMark: whether a T# is one shown so; it is then
+	// the 2D texture's again. FlatVolumeType: the type of the image it is given.
+	using FlatTexture = bool (*)(const ShaderRecompiler::IR::ResourcePlan& program,
+	                             const ShaderRecompiler::IR::ResourceSnapshot& resources, uint32_t index);
+	[[nodiscard]] static FlatTexture         FlatVolumes();
+	[[nodiscard]] static bool                TakeFlatVolumeMark(ShaderTextureResource& texture);
+	[[nodiscard]] static Prospero::ImageType FlatVolumeType(Prospero::ImageType type, bool flat_volume) {
+		return flat_volume ? Prospero::ImageType::kFlatVolume : type;
+	}
 
 	struct ImageDesc {
 		ImageInfo     info;
@@ -511,13 +525,31 @@ private:
 	// Views of one allocation in shapes neither holds (a texture pool sampled as 256 layers of 11 levels and as 1649
 	// layers of one: another layer pitch), both only sampled: images of their own side by side (GuestTexture), where an
 	// image for one freed the other's (a draw sampling both re-uploaded GBs per pass, 10-11). Their count: a write
-	// binding at an address with some frees the others there (FreeGuestAliases), which would go stale.
-	uint64_t                  m_guest_aliases = 0;
+	// binding at an address with some frees the others there (FreeGuestAliases), which would go stale. (`m_alias_places`: a bit
+	// for each such address, by its 64 KiB: one word says of nearly every write binding, without a call, that there is none.)
+	uint64_t                  m_guest_aliases = 0, m_alias_places = 0;
+	[[nodiscard]] static uint64_t AliasPlace(uint64_t address) { return uint64_t {1} << (address >> 16u & 63u); }
 	bool                      m_alias_insert  = false;
 	[[nodiscard]] static bool GuestTexture(const Image& image);
 	[[nodiscard]] static bool GuestTextureRequest(BindingType type, const ImageInfo& info);
 	void                      NoteGuestAlias(const ImageInfo& requested, Image& kept);
 	void                      FreeGuestAliases(ImageId written);
+	// (KYTY_FLAT_VOLUMES, flatVolumes.cpp) The small 2D textures shown as volumes: the T#'s words, the memory, the texture's own
+	// image and the copy's, and the resolution epoch at which nothing but textures the game made stood over that memory.
+	struct FlatVolume {
+		std::array<uint32_t, 8> words {};
+		uint64_t                address = 0, size = 0, epoch = 0;
+		ImageId                 flat, copy;
+	};
+	std::array<FlatVolume, 16>  m_flat_volumes;
+	uint32_t                    m_flat_volume_next = 0;
+	static inline TextureCache* s_flat_volumes     = nullptr; // (the cache asked)
+	static bool                 ShowsFlatVolume(const ShaderRecompiler::IR::ResourcePlan& program,
+	                                            const ShaderRecompiler::IR::ResourceSnapshot& resources, uint32_t index);
+	[[nodiscard]] bool          FlatVolumeHolds(FlatVolume& entry);
+	void                        KeepFlatVolumes();
+	[[nodiscard]] OverlapResult OverlapOf(const ImageInfo& requested, BindingType binding, ImageId cached_id, ImageId merged_id);
+	[[nodiscard]] OverlapResult BesideFlatVolume(const ImageInfo& requested, BindingType binding, ImageId cached_id, ImageId merged_id);
 	void                      ParkImage(ImageId id);
 	[[nodiscard]] ImageId     TakeParkedImage(const ImageInfo& info);
 	void                      FreeImage(ImageId id, const char* site = "");

@@ -314,6 +314,45 @@ bool IsFlipTarget(uint64_t address) {
 	return !g_taken.load(std::memory_order_relaxed) && IsFlipAddress(address);
 }
 
+void NoteFlipAddress(uint64_t address) {
+	if (address != 0 && !IsFlipAddress(address)) {
+		g_flips[g_flip_next].store(address, std::memory_order_relaxed);
+		g_flip_next = (g_flip_next + 1) % static_cast<uint32_t>(g_flips.size());
+	}
+}
+
+bool IsRecentFlipTarget(uint64_t address) {
+	return IsFlipAddress(address);
+}
+
+void ObserveFlipDrawForFsrHud(CommandBuffer& command, const RenderState& rendering, const DrawRenderState& state,
+                              std::span<const TextureBinding> images) {
+	if (state.color_count != 1 || rendering.num_color_attachments != 1 ||
+	    rendering.depth_stencil_attachment.image_view != nullptr ||
+	    !IsFlipAddress(state.color_info[0].desc.info.data.address)) {
+		return;
+	}
+	auto& cache = command.GetContext().GetTextureCache();
+	auto* flip  = cache.TryGetImage(state.color_info[0].image_id);
+	if (flip == nullptr || !IsCopyable(flip->backing)) return;
+	const auto& extent = flip->backing.extent;
+	// Version-independent HUD canvas discovery (works on 01.005.000, 01.007.000, etc.): in Demon's Souls' final
+	// composite draw into the flip target, the lowest-binding sampled color target matching the flip extent is the UI
+	// canvas whose alpha masks HUD pixels for FSR frame generation.
+	for (const auto& binding: images) {
+		if (binding.desc.type != TextureCache::BindingType::Texture) continue;
+		auto* image = cache.TryGetImage(binding.image_id);
+		if (image == nullptr || image->backing.image == flip->backing.image || image->info.IsDepth() ||
+		    !IsCopyable(image->backing)) {
+			continue;
+		}
+		if (image->backing.extent.width == extent.width && image->backing.extent.height == extent.height) {
+			NoteUiCanvas(image->info.data.address, vk::Extent2D {extent.width, extent.height});
+			return;
+		}
+	}
+}
+
 bool BeginHudlessDraw(CommandBuffer& command, const RenderState& rendering, const DrawRenderState& state, uint32_t slot,
                       std::span<const TextureBinding> images) {
 	// (A frame without DLSS-G's inputs so far: its flip would not hand the image over, PrepareHudless.)
@@ -436,10 +475,7 @@ void EndHudlessDraw(CommandBuffer& command, const RenderState& rendering) {
 void PrepareHudless(FrameInputs& inputs, const Image& flip) {
 	// This flip image among the recent ones (a new one in the oldest's place).
 	const uint64_t address = flip.info.data.address;
-	if (!IsFlipAddress(address)) {
-		g_flips[g_flip_next].store(address, std::memory_order_relaxed);
-		g_flip_next = (g_flip_next + 1) % static_cast<uint32_t>(g_flips.size());
-	}
+	NoteFlipAddress(address);
 	const bool taken = g_taken.exchange(false, std::memory_order_relaxed);
 	// The composite drawn into this flip image goes with a frame DLSS-G generates from: the frame's image and the
 	// capture's trade places (the frame's former one, idle since the frame was acquired, takes the next capture).

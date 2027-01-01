@@ -3536,12 +3536,16 @@ bool RenderExecutor::NativeXprEmitTargets(const NativeXprDrawState& draw_state, 
 	return true;
 }
 
-// KYTY_FG_HUDLESS: the game's composite into the flip image is drawn on the normal path (frame-gen-hudless.h).
+// KYTY_FG_HUDLESS / FSR HUD discovery: the game's composite into the flip image is drawn on the normal path.
 template <typename State>
 [[nodiscard]] static bool NativeXprHudlessTarget(const State& draw_state) {
-	if (FrameGen::HudlessCapturing())
+	if (FrameGen::HudlessCapturing()) {
 		for (const auto& target: draw_state.targets)
 			if (FrameGen::IsFlipTarget(target.requested.data.address)) return true;
+	} else if (FrameGen::FsrNeedsUiCanvas()) {
+		for (const auto& target: draw_state.targets)
+			if (FrameGen::IsRecentFlipTarget(target.requested.data.address)) return true;
+	}
 	return false;
 }
 
