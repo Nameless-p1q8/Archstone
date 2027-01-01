@@ -4627,7 +4627,8 @@ static PipelineBuild FirstBuild(const GraphicContext& graphics) {
 		vk::PhysicalDeviceProperties2      properties {};
 		properties.pNext = &driver;
 		graphics.physical_device.getProperties2(&properties);
-		return driver.driverID == vk::DriverId::eMesaRadv;
+		return driver.driverID == vk::DriverId::eMesaRadv ||
+		       driver.driverID == vk::DriverId::eAmdProprietary;
 	}();
 	return fast == 1 || (fast == -1 && measured) ? PipelineBuild::Fast : PipelineBuild::Full;
 }

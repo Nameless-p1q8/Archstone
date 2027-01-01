@@ -442,6 +442,7 @@ public:
 	// The video memory the game buffers in use that got system memory need back, with headroom (0: none): the texture
 	// collector makes this room too (TextureCache::RunGarbageCollector). Updated every 60 flips.
 	[[nodiscard]] uint64_t SpilledRoom() const noexcept { return m_spilled_room; }
+	[[nodiscard]] uint64_t CriticalMemory() const noexcept { return m_critical_gc_memory; }
 
 private:
 	friend struct BufferCacheTestAccess;

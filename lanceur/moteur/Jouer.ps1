@@ -152,7 +152,6 @@ if($amdFsrReady -and $tech -ne '2'){
   if(!$fgDisabledByEnv -and $fgToggleFile -ne '0'){
    if([string]::IsNullOrEmpty($env:KYTY_FRAMEGEN_BACKEND)){ $E.KYTY_FRAMEGEN_BACKEND = 'fsr' }
    if([string]::IsNullOrEmpty($env:KYTY_FRAMEGEN)){ $E.KYTY_FRAMEGEN = '1' }
-   if([string]::IsNullOrEmpty($env:KYTY_FG_HUDLESS)){ $E.KYTY_FG_HUDLESS = '1' }
   }
  }
 }

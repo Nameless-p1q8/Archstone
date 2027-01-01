@@ -268,7 +268,7 @@ void BlitInto(vk::CommandBuffer command, Image& source, VulkanImage& target) {
 	command.blitImage(source.backing.image, vk::ImageLayout::eTransferSrcOptimal, target.image,
 	                  vk::ImageLayout::eTransferDstOptimal, 1, &blit, vk::Filter::eLinear);
 	Transition(command, target, vk::ImageAspectFlagBits::eColor, vk::ImageLayout::eShaderReadOnlyOptimal,
-	           vk::AccessFlagBits2::eShaderRead, vk::PipelineStageFlagBits2::eAllCommands);
+	           vk::AccessFlagBits2::eShaderRead, vk::PipelineStageFlagBits2::eFragmentShader);
 }
 #endif
 
@@ -2446,8 +2446,13 @@ void PrepareInputs(GraphicContext& graphics, TextureCache& cache, CommandBuffer&
 	g_inputs_missing.store(0u, std::memory_order_relaxed);
 #ifdef KYTY_FRAMEGEN_FSR_HUD
 	// FSR: the interface canvas as it is at the flip (RecordHudless reads its alpha).
+	static const bool fsr_hud_enabled = [] {
+		const char* value = std::getenv("KYTY_FSR_HUD");
+		return value == nullptr || std::atoi(value) != 0;
+	}();
 	inputs.ui_valid = false;
-	if (const uint64_t canvas = g_ui_canvas.load(std::memory_order_relaxed); (g_fsr || g_fsr_native) && canvas != 0) {
+	if (const uint64_t canvas = g_ui_canvas.load(std::memory_order_relaxed);
+	    fsr_hud_enabled && (g_fsr || g_fsr_native) && canvas != 0) {
 		// (Another image can start at the canvas's address later on - a pass reusing its memory -: the canvas is the
 		// one of its size used last, not the first registered there. Each change of state reported, up to 32.)
 		static int        state   = 0; // 1: copied, 2: unusable, 3: not in the cache
@@ -2470,9 +2475,10 @@ void PrepareInputs(GraphicContext& graphics, TextureCache& cache, CommandBuffer&
 			auto& ui = cache.GetImage(id);
 			now      = 2;
 			if (!IsDepthFormat(ui.backing.format)) {
-				// (At most 1080 high, the 4K canvas at half its size, a wider one at the same scale: its alpha is a mask,
-				// read a few pixels wide; a quarter of the video memory.)
-				const uint32_t high   = std::min(size.height, 1080u);
+				// Downsample the UI alpha mask to at most 540p (960x540 for 16:9: 4x smaller than 1080p, 16x smaller
+				// than 4K -> 4 MiB RGBA16F instead of 16 MiB, higher texture-cache hit rate in fsr_hud_mask.frag, and
+				// bilinear filtering naturally covers the ~2.5 px HUD border dilation).
+				const uint32_t high   = std::min(size.height, 540u);
 				bool           failed = false;
 				Configure(graphics, inputs.ui, inputs.ui_view, ui.backing, nullptr,
 				          vk::Extent2D {std::max(1u, size.width * high / std::max(1u, size.height)), high}, &failed);
@@ -2991,17 +2997,14 @@ void RecordHudless(GraphicContext& graphics, vk::CommandBuffer command, const Fr
 	if (!FsrHudSetup(graphics, format, extent)) return;
 	h.index     = (h.index + 1u) % static_cast<uint32_t>(h.images.size());
 	auto& image = h.images[h.index];
-	// The backbuffer as the game image's blit left it, copied.
+	// Copy the backbuffer once into h.source (fsr_hud_mask.frag writes every pixel of `image`, so copying into
+	// `image` or loading its prior contents is completely unnecessary).
 	ImageBarrier(command, backbuffer, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eTransferSrcOptimal,
 	             vk::AccessFlagBits2::eTransferWrite, vk::AccessFlagBits2::eTransferRead);
-	Transition(command, image, vk::ImageAspectFlagBits::eColor, vk::ImageLayout::eTransferDstOptimal,
-	           vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eTransfer);
 	vk::ImageCopy copy {};
 	copy.srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1};
 	copy.dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1};
 	copy.extent         = vk::Extent3D {extent.width, extent.height, 1};
-	command.copyImage(backbuffer, vk::ImageLayout::eTransferSrcOptimal, image.image, vk::ImageLayout::eTransferDstOptimal, copy);
-	// (And once more as the pass's input: it reads around each HUD pixel.)
 	Transition(command, h.source, vk::ImageAspectFlagBits::eColor, vk::ImageLayout::eTransferDstOptimal,
 	           vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eTransfer);
 	command.copyImage(backbuffer, vk::ImageLayout::eTransferSrcOptimal, h.source.image, vk::ImageLayout::eTransferDstOptimal,
@@ -3010,14 +3013,15 @@ void RecordHudless(GraphicContext& graphics, vk::CommandBuffer command, const Fr
 	             vk::AccessFlagBits2::eTransferRead, vk::AccessFlagBits2::eTransferWrite);
 	Transition(command, h.source, vk::ImageAspectFlagBits::eColor, vk::ImageLayout::eShaderReadOnlyOptimal,
 	           vk::AccessFlagBits2::eShaderRead, vk::PipelineStageFlagBits2::eFragmentShader);
-	// The HUD replaced in the copy by the scene around it.
+	// Write the full HUD-less frame into `image` (loadOp=eDontCare, discarding prior frame contents).
+	image.state.layout = vk::ImageLayout::eUndefined;
 	Transition(command, image, vk::ImageAspectFlagBits::eColor, vk::ImageLayout::eColorAttachmentOptimal,
-	           vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite,
+	           vk::AccessFlagBits2::eColorAttachmentWrite,
 	           vk::PipelineStageFlagBits2::eColorAttachmentOutput);
 	vk::RenderingAttachmentInfo color {};
 	color.imageView   = h.views[h.index];
 	color.imageLayout = vk::ImageLayout::eColorAttachmentOptimal;
-	color.loadOp      = vk::AttachmentLoadOp::eLoad;
+	color.loadOp      = vk::AttachmentLoadOp::eDontCare;
 	color.storeOp     = vk::AttachmentStoreOp::eStore;
 	vk::RenderingInfo rendering {};
 	rendering.renderArea.extent    = extent;
@@ -3066,7 +3070,7 @@ void RecordHudless(GraphicContext& graphics, vk::CommandBuffer command, const Fr
 		                  copy);
 	}
 	Transition(command, image, vk::ImageAspectFlagBits::eColor, vk::ImageLayout::eShaderReadOnlyOptimal,
-	           vk::AccessFlagBits2::eShaderRead, vk::PipelineStageFlagBits2::eAllCommands);
+	           vk::AccessFlagBits2::eShaderRead, vk::PipelineStageFlagBits2::eComputeShader);
 	static bool reported = false;
 	if (!reported) {
 		reported = true;

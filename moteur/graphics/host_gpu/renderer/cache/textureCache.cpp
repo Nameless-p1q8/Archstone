@@ -52,6 +52,7 @@
 #include <vulkan/vulkan_format_traits.hpp>
 #include <xxhash.h>
 #include "speculation-state.h"
+#include "spare-block.h"
 #include "graphics/host_gpu/renderer/depthRenderTarget.h"
 
 [[gnu::used]] volatile std::atomic<uint32_t> kyty_local_write_window_handoff_mode {1};
@@ -6806,7 +6807,7 @@ void TextureCache::RunGarbageCollector() {
 					os_usage    += budgets[heap].usage;
 				}
 			}
-			const uint64_t os_adj       = os_usage - std::min(os_usage, m_graphics.simulation_ballast_bytes);
+			const uint64_t os_adj       = os_usage - std::min(os_usage, m_graphics.simulation_ballast_bytes + SpareBlock::Held());
 			const uint64_t driver_bytes = os_adj > block_bytes ? os_adj - block_bytes : 0;
 			active_vram                 = alloc_bytes + driver_bytes;
 		}
@@ -6814,7 +6815,9 @@ void TextureCache::RunGarbageCollector() {
 	}
 	// [vieilles-tailles] (24/12) Apres un changement de resolution / DLSS / FSR / FG / qualite, vider immediatement les anciennes
 	// cibles inutilisees ; hors menage, garder le vrai seuil m_trigger_gc_memory sans marge artificielle (qui faisait boucle GC/re-upload).
-	const uint64_t collect_above = menage ? uint64_t {0} : (m_trigger_gc_memory - std::min(m_trigger_gc_memory, m_buffer_cache.SpilledRoom()));
+	const uint64_t normal_collect_above = m_trigger_gc_memory - std::min(m_trigger_gc_memory, m_buffer_cache.SpilledRoom());
+	SpareBlock::AtFlip(m_total_used_memory, std::min(normal_collect_above, m_buffer_cache.CriticalMemory())); // (KYTY_SPARE_BLOCK)
+	const uint64_t collect_above = menage ? uint64_t {0} : normal_collect_above;
 	if (m_total_used_memory < collect_above || below == 0) {
 		return;
 	}

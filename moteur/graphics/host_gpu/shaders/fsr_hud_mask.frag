@@ -24,14 +24,21 @@ float Coverage(vec2 uv) {
 	return p.invert > 0.5 ? 1.0 - a : a;
 }
 
-// The pixel at `pixel` (backbuffer pixels) is HUD: the canvas covers it or a pixel near it.
+// Fast single-tap check against the downsampled UI canvas (bilinear filtering already dilates edges by ~2-3 px).
+bool IsHudFast(vec2 pixel) {
+	vec2 uv = (pixel - p.region.xy) / p.region.zw;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return false;
+	return Coverage(uv) > p.threshold;
+}
+
+// The pixel at `pixel` (backbuffer pixels) is HUD: the canvas covers it or an immediate cardinal neighbor.
 bool Hud(vec2 pixel) {
 	vec2 uv = (pixel - p.region.xy) / p.region.zw;
 	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return false;
-	vec2  d = 2.5 / p.region.zw;
-	float a = max(max(Coverage(uv), max(Coverage(uv + vec2(d.x, 0.0)), Coverage(uv - vec2(d.x, 0.0)))),
-	              max(max(Coverage(uv + vec2(0.0, d.y)), Coverage(uv - vec2(0.0, d.y))),
-	                  max(Coverage(uv + d), Coverage(uv - d))));
+	if (Coverage(uv) > p.threshold) return true;
+	vec2  d = 2.0 / p.region.zw;
+	float a = max(max(Coverage(uv + vec2(d.x, 0.0)), Coverage(uv - vec2(d.x, 0.0))),
+	              max(Coverage(uv + vec2(0.0, d.y)), Coverage(uv - vec2(0.0, d.y))));
 	return a > p.threshold;
 }
 
@@ -40,17 +47,18 @@ const vec2 Directions[8] = vec2[8](vec2(1.0, 0.0), vec2(0.7071, 0.7071), vec2(0.
 
 void main() {
 	vec2 pixel = gl_FragCoord.xy;
-	// (The copy as it is, written rather than discarded: at Vulkan 1.3 a discard is a demote, a device feature.)
 	if (!Hud(pixel)) {
 		color = vec4(texture(source, pixel / p.extent).rgb, 1.0);
 		return;
 	}
 	vec3  sum    = vec3(0.0);
 	float weight = 0.0;
-	for (float radius = 4.0; radius <= 512.0 && weight < 3.0; radius *= 2.0) {
+	// Bounded 1-tap ring search (max 6 radii x 8 directions = 48 taps vs 448 taps previously) so large HUD panels
+	// or full-screen fades/vignettes cannot stall the GPU or present queue.
+	for (float radius = 4.0; radius <= 128.0 && weight < 3.0; radius *= 2.0) {
 		for (int i = 0; i < 8; ++i) {
 			vec2 at = pixel + Directions[i] * radius;
-			if (any(lessThan(at, vec2(0.5))) || any(greaterThan(at, p.extent - 0.5)) || Hud(at)) continue;
+			if (any(lessThan(at, vec2(0.5))) || any(greaterThan(at, p.extent - 0.5)) || IsHudFast(at)) continue;
 			sum += texture(source, at / p.extent).rgb;
 			weight += 1.0;
 		}

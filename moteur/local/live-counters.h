@@ -593,6 +593,11 @@ enum Id : uint32_t {
 	FlatVolumeShown,         // KYTY_FLAT_VOLUMES: 2D textures shown as volumes to a program that declares one (a lookup's each)
 	FlatVolumeKept,          // ... 2D textures there left as they are: their size, format or memory
 	FlatVolumeCopies,        // ... copies met for the first time (one made again counts again)
+	SpareBlockMade,          // KYTY_SPARE_BLOCK: blocks of video memory fetched ahead by its thread
+	SpareBlockUsed,          // ... handed to the GPU thread when it needed one
+	SpareBlockMissed,        // ... and blocks it fetched itself: none was ready
+	SpareBlockKept,          // ... and blocks the allocator gave back that were kept for it instead of the driver
+	SpareBlockWaitUs,        // the GPU thread's time until it had the ones handed over (one still under way), microseconds
 	Count
 };
 
@@ -607,7 +612,8 @@ inline constexpr const char* Names[Count] = {
     "light_ahead_late", "light_ahead_late_bytes", "light_ahead_refused", "light_ahead_short", "light_ahead_lost", "light_ahead_again",
     "light_ahead_gone", "light_ahead_verified_bytes", "light_ahead_unjudged_bytes", "light_ahead_mismatch", "light_ahead_planted",
     "light_ahead_caught", "table_store_taught", "window_let_go", "window_let_go_out", "bda_full_rebuilds",
-    "flat_volume_shown", "flat_volume_kept", "flat_volume_copies"};
+    "flat_volume_shown", "flat_volume_kept", "flat_volume_copies",
+    "spare_block_made", "spare_block_used", "spare_block_missed", "spare_block_kept", "spare_block_wait_us"};
 
 inline std::atomic<uint64_t> g_values[Count];
 // The render thread's counts: it is their only writer, so an increment needs no locked

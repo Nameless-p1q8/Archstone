@@ -102,6 +102,7 @@ inline constexpr BaseValue BaseValues[] = {
     {"table_needed_only", 1}, {"light_ahead", 1},
     {"bda_span_cap", 4096},   {"levels_current", 1},      {"layers_at_once", 1},    {"flat_volumes", 1},
     {"shader_reserve", 120},  {"empty_handed", 1},        {"page_patience", 200},   {"table_store_formats", 1},
+    {"spare_block", 3},
 };
 
 // A base switch's value while the weave runs (0 for any other name).

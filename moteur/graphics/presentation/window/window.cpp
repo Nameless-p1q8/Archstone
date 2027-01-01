@@ -39,6 +39,7 @@
 #include "frame-gen.h"
 #include "local-platform.h"
 #include "perf-overlay.h"
+#include "spare-block.h"
 #include "startup-progress.h"
 #include "graphics/presentation/systemOverlay.h"
 #include "graphics/presentation/window/hostInput.h"
@@ -1146,6 +1147,7 @@ void WindowRun() {
 	}
 #endif
 	g_window->render_context->GetPipelineCache().StopWarmup();
+	SpareBlock::End();
 	g_window->render_context->GetPipelineCache().ReportSession();
 	g_window->render_context->GetPipelineCache().Save();
 }
