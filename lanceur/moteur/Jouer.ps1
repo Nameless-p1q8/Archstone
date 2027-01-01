@@ -130,7 +130,7 @@ if(Test-Path -LiteralPath $mn){ $x=[IO.File]::ReadAllText($mn) | ConvertFrom-Jso
   $E.KYTY_UPSCALER=if($dlssLa){'dlss'}else{'fsr'} } }   # si DLSS est installe, on le charge pour permettre le switch DLSS/FSR/TAA en direct via F1
 # [liste-2612] liste des programmes graphiques, faite depuis la copie du joueur (10 s sur SSD, une seule fois). Le moteur les traduit derriere la barre
 # de demarrage au lieu de les decouvrir en pleine partie. Un echec n'empeche jamais de jouer.
-# Optional AMD FidelityFX SDK 2 / 1.1.4 runtime DLLs placed by the user in <Racine>\amd\ (enables FSR 4 on RX 9000 / FSR 3.1)
+# Optional AMD FidelityFX SDK 2 / 1.1.4 runtime DLLs placed by the user in <Racine>\amd\ (enables FSR 4 on RX 9000 / FSR 3.1 + FG)
 $amdDir = Join-Path $Racine 'amd'
 foreach($dll in @('amd_fidelityfx_loader_vk.dll','amd_fidelityfx_upscaler_vk.dll','amd_fidelityfx_framegeneration_vk.dll','amd_fidelityfx_vk.dll')){
  $src = Join-Path $amdDir $dll; $dst = Join-Path $Jeu $dll
@@ -139,6 +139,22 @@ foreach($dll in @('amd_fidelityfx_loader_vk.dll','amd_fidelityfx_upscaler_vk.dll
    Copy-Item -LiteralPath $src -Destination $dst -Force
   }
  } elseif(Test-Path -LiteralPath $dst -PathType Leaf){ Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }
+}
+# Seamless AMD FSR 4/3.1 + FSR Frame Gen when amd\ runtime DLLs are installed (no separate .bat needed).
+# Clean override: set ARCHSTONE_AMD_FG=0 or KYTY_FRAMEGEN=0 in env, or write '0' to donnees\Archstone\leviers-astra\amd-fg.txt.
+$amdFsrReady = (Test-Path -LiteralPath "$Jeu\amd_fidelityfx_loader_vk.dll" -PathType Leaf) -or (Test-Path -LiteralPath "$Jeu\amd_fidelityfx_vk.dll" -PathType Leaf)
+$amdFgReady  = ((Test-Path -LiteralPath "$Jeu\amd_fidelityfx_loader_vk.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$Jeu\amd_fidelityfx_framegeneration_vk.dll" -PathType Leaf)) -or (Test-Path -LiteralPath "$Jeu\amd_fidelityfx_vk.dll" -PathType Leaf)
+if($amdFsrReady -and $tech -ne '2'){
+ $E.KYTY_UPSCALER = 'fsr'
+ if($amdFgReady){
+  $fgToggleFile = & $l 'amd-fg' '[01]' '1'
+  $fgDisabledByEnv = ($env:ARCHSTONE_AMD_FG -eq '0') -or ($env:KYTY_FRAMEGEN -eq '0')
+  if(!$fgDisabledByEnv -and $fgToggleFile -ne '0'){
+   if([string]::IsNullOrEmpty($env:KYTY_FRAMEGEN_BACKEND)){ $E.KYTY_FRAMEGEN_BACKEND = 'fsr' }
+   if([string]::IsNullOrEmpty($env:KYTY_FRAMEGEN)){ $E.KYTY_FRAMEGEN = '1' }
+   if([string]::IsNullOrEmpty($env:KYTY_FG_HUDLESS)){ $E.KYTY_FG_HUDLESS = '1' }
+  }
+ }
 }
 try{
  $pj=[IO.File]::ReadAllText("$($fab.app0)\sce_sys\param.json"); $tid=[regex]::Match($pj,'"titleId"\s*:\s*"([^"]+)"').Groups[1].Value; if(!$tid){$tid='PPSA01341'}; $ver=[regex]::Match($pj,'"contentVersion"\s*:\s*"([^"]+)"').Groups[1].Value; if(!$ver){$ver='01.007.000'}
@@ -169,6 +185,30 @@ if((Test-Path -LiteralPath "$Loc\memoire-basse.txt" -PathType Leaf) -and
  $E.ARCHSTONE_PRETS='4500'
 }
 if($Preparer){ ($E.GetEnumerator() | ForEach-Object {"$($_.Key)=$($_.Value)"}) | Set-Content -LiteralPath "$Don\journaux\preparation.txt" -Encoding utf8; 'Pret, jeu non lance.'; exit 0 }
+# Pre-launch low free RAM guard (< 4 GB free causes heavy Windows pagefile stalls in Demon's Souls).
+try{
+ $osMem = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+ $freeRamGB = [math]::Round($osMem.FreePhysicalMemory / 1MB, 2)
+ $totRamGB  = [math]::Round($osMem.TotalVisibleMemorySize / 1MB, 1)
+ if($freeRamGB -lt 4.0){
+  $topProcs = @(Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 3 | ForEach-Object { "$($_.ProcessName) ($([math]::Round($_.WorkingSet64/1GB,1)) GB)" }) -join ', '
+  $warnMsg = "Low free RAM before launch: only $freeRamGB GB free of $totRamGB GB (top apps: $topProcs). Demon's Souls may stutter heavily or hit Windows paging. Close heavy background apps for smooth gameplay."
+  [IO.File]::AppendAllText("$Don\journaux\ram-warning.txt","$(Get-Date -f s) $warnMsg`r`n",(New-Object Text.UTF8Encoding $false))
+  Write-Warning $warnMsg
+  if([Environment]::UserInteractive -and $env:ARCHSTONE_NO_RAM_POPUP -ne '1'){
+   try{
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+    $prompt = "$warnMsg`r`n`r`nLaunch anyway?"
+    $ans = [System.Windows.Forms.MessageBox]::Show($prompt, 'archstoneForAmd - Low RAM Warning', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button1, [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)
+    if($ans -eq [System.Windows.Forms.DialogResult]::No){ throw "Launch cancelled due to low free RAM ($freeRamGB GB free)." }
+   }catch{
+    if($_.Exception.Message -like 'Launch cancelled*'){ throw }
+   }
+  }
+ }
+}catch{
+ if($_.Exception.Message -like 'Launch cancelled*'){ throw }
+}
 $envAvant=@{}; foreach($x in $E.GetEnumerator()){ $envAvant[$x.Key]=[Environment]::GetEnvironmentVariable($x.Key,'Process'); [Environment]::SetEnvironmentVariable($x.Key,$x.Value,'Process') }
 $j="$Don\journaux\jeu-$(Get-Date -f yyyyMMdd-HHmmss)"
 try{ [IO.File]::WriteAllText("$Don\journaux\dernier-journal.txt","$j.err") }catch{}   # [moyen-0115] le lanceur lit ce journal-la, pas le plus recent

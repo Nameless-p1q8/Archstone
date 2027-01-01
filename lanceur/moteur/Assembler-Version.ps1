@@ -79,7 +79,7 @@ foreach ($pair in @(
 }
 
 # 4. Launcher scripts, configs, shader hint tables, and custom button icons (all from repo)
-foreach ($n in 'Installer.ps1','Installer-AMD-FSR4.ps1','Shaders.ps1','lang-erreurs.json','Jouer.ps1','Detecter.ps1','Reglages.ps1','Sortie.ps1','moteur.json','moteur-neuf.json','acb-image.txt','correctif-exe.json','jeu-dossiers.txt','Dossiers.ps1') {
+foreach ($n in 'Installer.ps1','Installer-AMD-FSR4.ps1','Analyser-Session.ps1','Shaders.ps1','lang-erreurs.json','Jouer.ps1','Detecter.ps1','Reglages.ps1','Sortie.ps1','moteur.json','moteur-neuf.json','acb-image.txt','correctif-exe.json','jeu-dossiers.txt','Dossiers.ps1') {
     Copy-Item (Join-Path $PSScriptRoot $n) $M -Force
 }
 foreach ($n in 'complet.hints','depart.hints','essentiel.hints','ordinaux.txt','pass-states.json') {
