@@ -26,7 +26,11 @@ Archstone is an unofficial Windows port based on **AnyPS5** and **KytyPS5**, bui
     - `KYTY_SHADER_RESERVE` (`80dfc2c4`, `c69dc68c`, `6c1d613`) — pre-reserves AMD Windows shader VRAM blocks while the screen is dark, eliminating 25–69 ms `amdvlk64.dll` mid-frame allocation freezes.
     - `KYTY_EMPTY_HANDED` (`b7269b1e`, `d130178`) — write faults release locks before yielding CPU, cutting GPU-thread lock waits from ~31 ms to ~0.04 ms.
     - `KYTY_PAGE_PATIENCE` (`c6c40a68`) — 200 µs spin patience on page-region locks, eliminating Windows thread-switch lock convoys.
-    - `KYTY_TABLE_STORE_FORMATS` (`cefe097d`, `a8f27993`) — teaches shader pairs encountered with multiple vertex formats to handle both on the fast table path instead of falling back every frame.
+    - `KYTY_TABLE_STORE_FORMATS` (`cefe097d`, `a8f27993`) — teaches shader pairs encountered with multiple vertex formats to stay on the fast table path instead of falling back every frame.
+    - `KYTY_LEVELS_CURRENT` (`025d5dd`, `e061151`, `4c8d9ff`, `7dd0c49`) — caches clean mip levels on streaming textures so weave workers and draws avoid redundant dirty-range checks.
+    - `KYTY_LAYERS_AT_ONCE` (`8ef0a6c`) — batches multi-layer format-conversion image copies instead of copying one layer at a time with per-layer barriers.
+    - `KYTY_BDA_SPAN_CAP` (`63960b1`) — raises BDA incremental span cap with weave and bounds disjoint windows, avoiding full address-space rebuild spikes on area entry.
+  - FSR 4 / Frame Generation & `01.005.000` polish fixes: 3-slot LRU context pool in `FsrRuntimeUpscaler` (prevents menu `vkDeviceWaitIdle` thrashing when secondary 3D preview views alternate), live F1 sharpness slider support for AMD FSR 4.1.2, clamped `frameTimeDelta` (prevents post-load exposure flashes), live output dimensions wired into `DemonsSoulsHdOutput` so FSR Frame Gen HUD masking finds the real 1080p/1440p/1800p/4K HUD canvas instead of hardcoded 4K, and `01.005.000` `game-menu` detection in `SceneGuardAtLoad`.
   - AMD Windows offline shader precompilation fixes (running the precompiler as `DSRemake.exe` following upstream `chenxiao07/KytyPS5`'s `made-as-kyty_emulator` pattern so `amdvlk64.dll` generates matching `vkGetPipelineKeyKHR` keys, disabling NVIDIA-only shard-cap splitting on AMD, cross-shard `plan.bin` deduplication, `01.005.000` offline seed precompilation, and periodic `PlayedPipelines` saving).
 
 ## Licenses & Third-Party Components

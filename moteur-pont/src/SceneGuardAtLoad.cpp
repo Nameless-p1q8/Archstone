@@ -403,7 +403,8 @@ void Install() {
     // Permet a F1 d'etre 100 % plein ecran opaque au menu du jeu et transparent avec apercu en gameplay.
     unsigned char* gameMenuSite = nullptr;
     {
-        const Pattern kGameMenuPat("e8 30 aa da 00 4c 8b a3 e8 55 a1 00 4c 8d 6d a0");
+        // Wildcard the 4-byte call target so both 01.007.000 (e8 30 aa da 00) and 01.005.000 (e8 80 a0 d8 00) match uniquely.
+        const Pattern kGameMenuPat("e8 ?? ?? ?? ?? 4c 8b a3 e8 55 a1 00 4c 8d 6d a0");
         if (auto found = FindAll(s, kGameMenuPat, 2); found.size() == 1) { gameMenuSite = found[0] + 5; }
     }
     // Assez de tremplins pour tous les sites ? (compte avant toute ecriture : tout ou rien)

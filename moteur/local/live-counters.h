@@ -589,6 +589,7 @@ enum Id : uint32_t {
 	TableStoreTaught,        // KYTY_TABLE_STORE_FORMATS: programs that differed from their pair's in vertex formats alone, taught at a store
 	WindowLetGo,             // KYTY_EMPTY_HANDED: write fault let go of its locks to give way for a held one
 	WindowLetGoOut,          // ... ran out of rounds and fell back to waiting
+	BdaFullRebuilds,         // BDA preparations rebuilt over the whole address space: more changes than KYTY_BDA_SPAN_CAP, or too far apart
 	Count
 };
 
@@ -602,7 +603,7 @@ inline constexpr const char* Names[Count] = {
     "light_ahead_files", "light_ahead_made", "light_ahead_made_bytes", "light_ahead_us", "light_ahead_used", "light_ahead_used_bytes",
     "light_ahead_late", "light_ahead_late_bytes", "light_ahead_refused", "light_ahead_short", "light_ahead_lost", "light_ahead_again",
     "light_ahead_gone", "light_ahead_verified_bytes", "light_ahead_unjudged_bytes", "light_ahead_mismatch", "light_ahead_planted",
-    "light_ahead_caught", "table_store_taught", "window_let_go", "window_let_go_out"};
+    "light_ahead_caught", "table_store_taught", "window_let_go", "window_let_go_out", "bda_full_rebuilds"};
 
 inline std::atomic<uint64_t> g_values[Count];
 // The render thread's counts: it is their only writer, so an increment needs no locked

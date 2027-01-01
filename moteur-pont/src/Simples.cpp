@@ -13,6 +13,7 @@
 #include "loader/runtimeLinker.h"
 #include "loader/systemContent.h"
 #include "local/fsr4-linux.h"
+#include "../contrat/ReglagesVif.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -84,13 +85,14 @@ bool Upscale(GraphicContext&, vk::CommandBuffer, const FrameGen::UpscaleInputs&)
 }   // namespace Libs::Graphics::Fsr4Linux
 
 namespace Loader {
-// --- sorties speciales de leur chargeur : le port regle la taille lui-meme (RenderSizeAtLoad.cpp). Sortie normale 3840x2160, 16:9
+// --- sorties speciales de leur chargeur : le port regle la taille lui-meme (RenderSizeAtLoad.cpp / ReglagesVif).
+// Expose live output size (e.g. 2560x1440, 1920x1080, 3840x2160) so FSR Frame Gen HUD masking finds the real HUD canvas.
 namespace DemonsSoulsHdOutput {
-bool     Active() { return false; }
-bool     InterfaceAtOutput() { return false; }
+bool     Active() { return UpscaledHeight() == HdHeight; }
+bool     InterfaceAtOutput() { const uint32_t h = UpscaledHeight(); return h != 0 && h != 2160u; }
 bool     InterfaceScaled() { return false; }
-uint32_t UpscaledWidth() { return DemonsSoulsRenderSize::OutputWidth; }
-uint32_t UpscaledHeight() { return DemonsSoulsRenderSize::OutputHeight; }
+uint32_t UpscaledWidth() { return ReglagesVif::SortieLargeur(); }
+uint32_t UpscaledHeight() { return ReglagesVif::SortieHauteur(); }
 }   // namespace DemonsSoulsHdOutput
 namespace DemonsSoulsRenderSize {
 double   WideAspect() { return 0.0; }

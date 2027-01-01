@@ -40,6 +40,22 @@ inline std::atomic<int> g_choix {-1}, g_modele {0}, g_aniso {0}, g_nettete_tex {
 inline std::atomic<uint64_t> g_icones_gen {1};
 inline std::atomic<uint64_t> g_samplers_gen {1}; // [f1-direct] (24/12) invalide TableImageSet quand aniso / qualite / finesse / rapport change
 inline std::atomic<uint32_t> g_rapport {0}, g_haute {0}; // 3D / sortie de la grande vue, en 256es (0 : pas encore vue)
+// Live output dimensions (initialized from ARCHSTONE_PRO_OUTPUT, updated by Vue() on live output changes).
+// Used by Simples.cpp (DemonsSoulsHdOutput) so FSR Frame Gen HUD masking & HudAnchor match 1080p/1440p/1800p/4K outputs.
+inline std::atomic<uint32_t> g_sortie_largeur {0}, g_sortie_hauteur {0};
+inline uint32_t SortieHauteur() {
+	if (const uint32_t h = g_sortie_hauteur.load(std::memory_order_relaxed); h >= 720u) return h;
+	static const uint32_t init = [] {
+		const int v = Lire("ARCHSTONE_PRO_OUTPUT", 0);
+		return v >= 720 && v <= 4320 ? static_cast<uint32_t>(v) : 2160u;
+	}();
+	return init;
+}
+inline uint32_t SortieLargeur() {
+	if (const uint32_t w = g_sortie_largeur.load(std::memory_order_relaxed); w >= 1280u) return w;
+	const uint32_t h = SortieHauteur();
+	return (h * 16u + 4u) / 9u;
+}
 // Synchronisation verticale de F1 : 0 le lancement, 1 fifo, 2 mailbox, 3 immediate.
 inline std::atomic<int> g_synchro {0};
 // Finesse des surfaces 3D (materialLod.h, [double-finesse] et [finesse-2212]) : le jeu croit sortir en 2160 et affine trop, d'ou un scintillement. On vise
@@ -192,7 +208,11 @@ inline uint8_t AlphaFondu() {
 	return static_cast<uint8_t>(a * 255.0f + 0.5f);
 }
 // La grande vue vient d'etre reconstruite de e lignes vers s : F1 apprend la taille en cours et celle que le mode choisi demande.
-inline void Vue(uint32_t el, uint32_t e, uint32_t s) {
+inline void Vue(uint32_t el, uint32_t e, uint32_t s, uint32_t sl = 0) {
+	if (s >= 720u) {
+		g_sortie_hauteur.store(s, std::memory_order_relaxed);
+		g_sortie_largeur.store(sl >= 1280u ? sl : (s * 16u + 4u) / 9u, std::memory_order_relaxed);
+	}
 	if (!Direct()) return;
 	static thread_local uint32_t dite = 0;
 	g_haute.store(e, std::memory_order_relaxed);

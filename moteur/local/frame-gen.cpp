@@ -7,6 +7,7 @@
 #include "common/logging/log.h"
 #include "graphics/guest_gpu/pm4.h"
 #include "live-counters.h"
+#include "live-switch.h"
 #include "local-platform.h"
 #include "graphics/host_gpu/renderer/cache/textureCache.h"
 #include "graphics/host_gpu/renderer/render.h"
@@ -917,10 +918,15 @@ struct FsrRuntimeUpscaler {
 		}
 		if (context != nullptr && (render != inputs.color.extent || display != inputs.output.extent)) Destroy(graphics);
 		if (context == nullptr && !Create(graphics, inputs.color.extent, inputs.output.extent)) return false;
-		static const float sharpness = [] {
+		static const float env_sharpness = [] {
 			const char* value = std::getenv("KYTY_FSR_SHARPNESS");
 			return value != nullptr ? std::clamp(std::strtof(value, nullptr), 0.0f, 1.0f) : 0.6f;
 		}();
+		static auto& sharpness_switch = LiveSwitch::Find("fsr_sharpness_pct", -1);
+		const int64_t sharp_pct       = sharpness_switch.load(std::memory_order_relaxed);
+		const float   sharpness       = sharp_pct >= 0 && sharp_pct <= 100
+		                                    ? static_cast<float>(sharp_pct) * 0.01f
+		                                    : env_sharpness;
 		ffxDispatchDescUpscale dispatch {};
 		dispatch.header.type   = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
 		dispatch.commandList   = static_cast<VkCommandBuffer>(command);
@@ -948,11 +954,12 @@ struct FsrRuntimeUpscaler {
 		dispatch.upscaleSize       = {display.width, display.height};
 		dispatch.enableSharpening  = sharpness > 0.0f;
 		dispatch.sharpness         = sharpness;
-		const auto now             = std::chrono::steady_clock::now();
-		dispatch.frameTimeDelta    = last.time_since_epoch().count() == 0
-		                                 ? 16.7f
-		                                 : std::chrono::duration<float, std::milli>(now - last).count();
-		last                       = now;
+		const auto  now = std::chrono::steady_clock::now();
+		const float ms  = last.time_since_epoch().count() == 0
+		                      ? 16.7f
+		                      : std::chrono::duration<float, std::milli>(now - last).count();
+		last                     = now;
+		dispatch.frameTimeDelta  = ms > 0.0f && ms < 200.0f ? ms : 16.7f;
 		dispatch.preExposure       = 1.0f;
 		dispatch.reset             = reset || inputs.reset;
 		dispatch.cameraNear        = inputs.near_plane > 0.0f ? inputs.near_plane : 0.1f;
@@ -982,9 +989,20 @@ struct FsrRuntimeUpscaler {
 	}
 };
 
-FsrRuntimeUpscaler& TheRuntimeUpscaler() {
-	static auto* upscaler = new FsrRuntimeUpscaler;
-	return *upscaler;
+// 3-slot LRU pool (matching fsr-native.cpp TheUpscaler): Demon's Souls menus dispatch a secondary
+// 3D view (character preview / archstone backdrop) alongside the main scene; keeping separate contexts
+// avoids per-frame vkDeviceWaitIdle + context teardown/recreation stutters and history resets.
+FsrRuntimeUpscaler& TheRuntimeUpscaler(vk::Extent2D render, vk::Extent2D display) {
+	static auto* upscalers = new std::array<FsrRuntimeUpscaler, 3>;
+	FsrRuntimeUpscaler* best = nullptr;
+	for (auto& u: *upscalers) {
+		if (u.context != nullptr && u.render == render && u.display == display) {
+			if (std::chrono::steady_clock::now() - u.last > std::chrono::milliseconds(500)) u.reset = true;
+			return u;
+		}
+		if (best == nullptr || (best->context != nullptr && (u.context == nullptr || u.last < best->last))) best = &u;
+	}
+	return *best;
 }
 
 #endif
@@ -2488,7 +2506,8 @@ bool UpscaleWithAmdRuntime(GraphicContext& graphics, vk::CommandBuffer command, 
 		const char* value = std::getenv("KYTY_FSR_RUNTIME");
 		return value == nullptr || value[0] != '0';
 	}();
-	return allowed && FsrLoadRuntime() && g_fsr_state.sdk2 && TheRuntimeUpscaler().Record(graphics, command, inputs);
+	return allowed && FsrLoadRuntime() && g_fsr_state.sdk2 &&
+	       TheRuntimeUpscaler(inputs.color.extent, inputs.output.extent).Record(graphics, command, inputs);
 #else
 	(void)graphics, (void)command, (void)inputs;
 	return false;

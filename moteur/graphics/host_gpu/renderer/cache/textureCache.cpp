@@ -3638,6 +3638,19 @@ bool TextureCache::DirtyForView(const Image& image, const ImageDesc& desc) {
 	       !ViewLevelBytes(image, desc.view_info, begin, end) || IntersectsRanges(image.CpuDirtyRanges(), begin, end);
 }
 
+// KYTY_LEVELS_CURRENT (live levels_current, on with the weave): a view's levels found clean are remembered with the image,
+// until any of its bytes gets dirty (validity acquire load before DirtyForView, commit 7dd0c49).
+bool TextureCache::WrittenForView(const Image& image, const ImageDesc& desc) {
+	if (!MayBeWritten(image, desc)) return false;
+	const auto validity = image.validity.load(std::memory_order_acquire);
+	if (DirtyForView(image, desc)) return true;
+	static auto& on = LiveSwitch::FindBase("levels_current");
+	if (on.load(std::memory_order_relaxed) != 0)
+		image.levels_current.store(Image::LevelsWord(validity, desc.view_info.base_level, desc.view_info.level_count),
+		                           std::memory_order_relaxed);
+	return false;
+}
+
 // A sampled view reads its levels only. The game streams a texture in from its smallest levels and its T# starts at the
 // first level loaded (2-2 walk: 185 first uploads of textures sampled from level 3, which of a 4096x4096 BC texture is
 // 0.4 of its 21 MiB; the larger levels are bytes the game has not written yet). A whole refresh uploaded all of it, at

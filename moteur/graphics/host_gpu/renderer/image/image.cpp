@@ -8,6 +8,7 @@
 #include "graphics/host_gpu/renderer/renderTarget.h"
 #include "kernel/memory.h"
 #include "live-counters.h"
+#include "live-switch.h"
 #include "live-trace.h"
 #include "speculation-state.h"
 
@@ -872,6 +873,44 @@ uint32_t Image::CopyRows(uint64_t row_size, uint32_t rows, uint64_t capacity) no
 	return static_cast<uint32_t>(std::min<uint64_t>(rows, capacity / row_size));
 }
 
+// KYTY_LAYERS_AT_ONCE (layers_at_once, 1 with the weave, 0 without; live).
+// Batches multi-layer format-conversion image copies through the scratch buffer instead of copying one layer at a time.
+static void PlaceLayers(vk::BufferImageCopy& copy, bool deep, uint32_t first, uint32_t count) {
+	(deep ? copy.imageExtent.depth : copy.imageSubresource.layerCount) = count;
+	if (deep) copy.imageOffset.z = static_cast<int32_t>(first);
+	else copy.imageSubresource.baseArrayLayer = first;
+}
+
+bool Image::CopyLayersWithBuffer(Image& source, Buffer& buffer, vk::BufferImageCopy from, vk::BufferImageCopy to, uint32_t slices,
+                                 uint64_t slice_size, vk::CommandBuffer command) {
+	static const auto& on      = LiveSwitch::FindBase("layers_at_once");
+	const auto         at_once = static_cast<uint32_t>(std::min<uint64_t>(slices, buffer.Size() / slice_size));
+	if (at_once < 2 || on.load(std::memory_order_relaxed) == 0) return false;
+	const bool source_deep = source.backing.image_type == vk::ImageType::e3D, deep = backing.image_type == vk::ImageType::e3D;
+	vk::BufferMemoryBarrier2 barrier {};
+	barrier.srcStageMask = barrier.dstStageMask = vk::PipelineStageFlagBits2::eTransfer;
+	barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.buffer = buffer.Handle();
+	vk::DependencyInfo dependency {};
+	dependency.bufferMemoryBarrierCount = 1;
+	dependency.pBufferMemoryBarriers    = &barrier;
+	for (uint32_t first = 0; first < slices; first += at_once) {
+		const auto count = std::min(at_once, slices - first);
+		PlaceLayers(from, source_deep, first, count);
+		PlaceLayers(to, deep, first, count);
+		barrier.size          = slice_size * count;
+		barrier.srcAccessMask = vk::AccessFlagBits2::eTransferRead;
+		barrier.dstAccessMask = vk::AccessFlagBits2::eTransferWrite;
+		command.pipelineBarrier2(dependency);
+		command.copyImageToBuffer(source.backing.image, vk::ImageLayout::eTransferSrcOptimal, buffer.Handle(), from);
+		barrier.srcAccessMask = vk::AccessFlagBits2::eTransferWrite;
+		barrier.dstAccessMask = vk::AccessFlagBits2::eTransferRead;
+		command.pipelineBarrier2(dependency);
+		command.copyBufferToImage(buffer.Handle(), backing.image, vk::ImageLayout::eTransferDstOptimal, to);
+	}
+	return true;
+}
+
 void Image::CopyImageWithBuffer(Image& source, Buffer& buffer) {
 	EXIT_IF(buffer.Handle() == nullptr || source.backing.samples != 1 || backing.samples != 1);
 	m_scheduler.EndRendering();
@@ -923,6 +962,12 @@ void Image::CopyImageWithBuffer(Image& source, Buffer& buffer) {
 		    static_cast<uint64_t>((width + source_block - 1) / source_block) * source_bytes;
 		const auto rows_per_copy = CopyRows(row_size, block_rows, buffer.Size());
 		EXIT_IF(slices == 0 || rows_per_copy == 0);
+		vk::BufferImageCopy whole {};
+		whole.imageSubresource = {source_aspect, level, 0, 1};
+		whole.imageExtent      = vk::Extent3D {width, height, 1};
+		auto whole_to          = whole;
+		whole_to.imageSubresource.aspectMask = destination_aspect;
+		if (CopyLayersWithBuffer(source, buffer, whole, whole_to, slices, row_size * block_rows, command)) continue;
 		for (uint32_t slice = 0; slice < slices; slice++) {
 			for (uint32_t block_row = 0; block_row < block_rows; block_row += rows_per_copy) {
 				const auto          copy_rows   = std::min(rows_per_copy, block_rows - block_row);
@@ -1189,6 +1234,7 @@ void Image::PrepareReuse(const ImageInfo& image_info) {
 	level_view          = UINT32_MAX;
 	level_begin         = 0;
 	level_end           = 0;
+	levels_current      = 0;
 	++validity;
 }
 

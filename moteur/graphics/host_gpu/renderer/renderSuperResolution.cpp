@@ -863,7 +863,7 @@ void RenderExecutor::RunSuperResolution(CommandBuffer& buffer, const SuperResolu
 		const auto s = inputs.output.extent.height;
 		// [petite-vue-0112] Sous 400 lignes ce n'est jamais une sortie (la plus petite en fait 720) : le fond flou du menu de l'archipierre
 		// (372x208) passait pour la grande vue au bout de 240 images, d'ou tous les jeux d'images refaits et une seconde d'a-coups (partie29).
-		if (s >= 400u && (s * 2 > grande || ++petites > 240)) { grande = s; petites = 0; ReglagesVif::Vue(inputs.color.extent.width, inputs.color.extent.height, s); }
+		if (s >= 400u && (s * 2 > grande || ++petites > 240)) { grande = s; petites = 0; ReglagesVif::Vue(inputs.color.extent.width, inputs.color.extent.height, s, inputs.output.extent.width); }
 	}
 	{ // [cumul-menu] (Fate, 22/12 17h02 puis 23/12 13h29 : le personnage du menu vibre) Dans ses menus avec personnage, le jeu demande a CHAQUE image
 	  // d'oublier les precedentes ; ses vecteurs et sa gigue y sont pourtant justes. La premiere demande est respectee, les suivantes sans interruption non.

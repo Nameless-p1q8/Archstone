@@ -159,6 +159,8 @@ public:
 	void Resolve(Image& source, const ImageSubresourceRange& source_range,
 	             const ImageSubresourceRange& destination_range);
 	void CopyImageWithBuffer(Image& source, Buffer& buffer);
+	bool CopyLayersWithBuffer(Image& source, Buffer& buffer, vk::BufferImageCopy from, vk::BufferImageCopy to, uint32_t slices,
+	                          uint64_t slice_size, vk::CommandBuffer command);
 	void CopyMip(Image& source, uint32_t mip, uint32_t layer);
 
 	// Moves whenever an image becomes (maybe) CPU-dirty: a proof that bound images were clean
@@ -171,12 +173,12 @@ public:
 			m_maybe_cpu_dirty  = false;
 			m_maybe_hash_valid = false;
 			DropPartialDirty();
+			++validity; // (before the epochs move: who finds them moved finds this moved too)
 			NoteCpuDirty();
-			++validity;
 		} else if (ImagePageRangesOverlap(info.data.address, info.data.size, vaddr, size)) {
 			m_maybe_cpu_dirty = true;
-			NoteCpuDirty();
 			++validity;
+			NoteCpuDirty();
 		}
 	}
 
@@ -197,8 +199,8 @@ public:
 			m_dirty_ranges.clear();
 		}
 		AddRange(m_dirty_ranges, begin, end);
-		NoteCpuDirty();
 		++validity;
+		NoteCpuDirty();
 	}
 	[[nodiscard]] bool IsPartiallyCpuDirty() const noexcept { return m_cpu_dirty && m_partial_dirty; }
 	[[nodiscard]] const std::vector<std::pair<uint64_t, uint64_t>>& CpuDirtyRanges() const noexcept {
@@ -266,8 +268,8 @@ public:
 	void               MarkMaybeCpuDirty() {
 		if (!m_cpu_dirty) {
 			m_maybe_cpu_dirty = true;
-			NoteCpuDirty();
 			++validity;
+			NoteCpuDirty();
 		}
 	}
 	[[nodiscard]] bool NeedsMaybeCpuHash() const {
@@ -474,6 +476,15 @@ public:
 	mutable uint32_t level_view         = UINT32_MAX;
 	mutable uint64_t level_begin        = 0;
 	mutable uint64_t level_end          = 0;
+	// (KYTY_LEVELS_CURRENT) Of an image partly dirty: a sampled view's levels found clean (TextureCache::WrittenForView), at the validity it had
+	// then, in one word (0: none, or the switch is off). Whatever makes any of its bytes dirty moves the validity.
+	mutable std::atomic<uint64_t> levels_current {0};
+	[[nodiscard]] static uint64_t LevelsWord(uint64_t validity, uint32_t base_level, uint32_t level_count) noexcept {
+		return validity << 16u | (uint64_t {base_level} & 0xffu) << 8u | (level_count & 0xffu);
+	}
+	[[nodiscard]] bool LevelsCurrent(uint32_t base_level, uint32_t level_count) const noexcept {
+		return levels_current.load(std::memory_order_relaxed) == LevelsWord(validity.load(std::memory_order_relaxed), base_level, level_count);
+	}
 	int              button_icon_id     = -1; // [icones-jeu] (24/12) 0..23 si icone bouton Demon's Souls, -1 sinon
 
 private:
