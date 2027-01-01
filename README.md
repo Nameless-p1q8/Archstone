@@ -1,4 +1,4 @@
-# Archstone (AMD Fork)
+# archstoneForAmd
 
 **Demon's Souls (PS5) on PC — AMD-focused fork of [FateController/Archstone](https://github.com/FateController/Archstone) (v0.1.15 AMD beta).**
 
