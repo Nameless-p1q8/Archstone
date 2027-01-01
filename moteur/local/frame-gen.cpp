@@ -2901,7 +2901,7 @@ bool HasUiCanvas() {
 }
 
 bool FsrNeedsUiCanvas() {
-	return FsrMarksHud() && SceneNoted() && !HasUiCanvas();
+	return FsrMarksHud() && !HasUiCanvas();
 }
 
 const char* FsrName() {
@@ -2912,17 +2912,23 @@ const char* FsrName() {
 }
 
 uint64_t VideoMemoryReserve() {
-	// Frame generation's: FSR's measured with a 2560x1440 swapchain (the driver's share of the video memory 1.33-1.38 GiB
-	// with it, 0.55-0.70 without; and the HUD images), DLSS-G's (NGX's optical flow and interpolation, its swapchain
-	// images) and FSR's built in taken alike (issue #215: a 16 GB RTX 5080 with DLSS-G at 3440x1440 left the game a
-	// budget it counted as roomy, kept the texture pools and ran out); KYTY_FSR_VRAM_RESERVE_MB overrides it. The super
-	// resolution's (DLSS's model and history, or FSR 3's built in): 512 MiB more.
+	// Frame generation's & super resolution's own VRAM allocations outside VMA.
+	// On AMD FidelityFX SDK 2 (FSR 4.1.2 + FSR 4.0.2 FG + swapchain 4.0.0 at 1440p), measured usage is ~371 MiB
+	// (181 + 115 + 75 MiB), so reserve 768 + 256 = 1024 MiB instead of 2048 MiB (KYTY_FSR_VRAM_RESERVE_MB overrides).
+	static const bool     amd_sdk2   = [] {
+#ifdef KYTY_FRAMEGEN_FSR
+		return g_fsr && g_fsr_state.sdk2;
+#else
+		return false;
+#endif
+	}();
 	static const uint64_t generation = [] {
 		const char* value = std::getenv("KYTY_FSR_VRAM_RESERVE_MB");
-		return (value != nullptr ? std::strtoull(value, nullptr, 10) : 1536ull) << 20u;
+		return (value != nullptr ? std::strtoull(value, nullptr, 10) : (amd_sdk2 ? 768ull : 1536ull)) << 20u;
 	}();
-	const bool upscaling = g_upscale || FsrNative::UpscalerRequested();
-	return (g_generate > 0 || g_fsr ? generation : 0) + (upscaling ? uint64_t {512} << 20u : 0);
+	const bool     upscaling = g_upscale || FsrNative::UpscalerRequested();
+	const uint64_t sr_bytes  = upscaling ? (amd_sdk2 ? uint64_t {256} << 20u : uint64_t {512} << 20u) : 0;
+	return (g_generate > 0 || g_fsr ? generation : 0) + sr_bytes;
 }
 
 void NoteUiCanvas(uint64_t address) {

@@ -328,28 +328,55 @@ bool IsRecentFlipTarget(uint64_t address) {
 void ObserveFlipDrawForFsrHud(CommandBuffer& command, const RenderState& rendering, const DrawRenderState& state,
                               std::span<const TextureBinding> images) {
 	if (state.color_count != 1 || rendering.num_color_attachments != 1 ||
-	    rendering.depth_stencil_attachment.image_view != nullptr ||
 	    !IsFlipAddress(state.color_info[0].desc.info.data.address)) {
 		return;
 	}
 	auto& cache = command.GetContext().GetTextureCache();
 	auto* flip  = cache.TryGetImage(state.color_info[0].image_id);
-	if (flip == nullptr || !IsCopyable(flip->backing)) return;
+	if (flip == nullptr) return;
 	const auto& extent = flip->backing.extent;
 	// Version-independent HUD canvas discovery (works on 01.005.000, 01.007.000, etc.): in Demon's Souls' final
-	// composite draw into the flip target, the lowest-binding sampled color target matching the flip extent is the UI
-	// canvas whose alpha masks HUD pixels for FSR frame generation.
+	// composite draw into the flip target, the lowest-binding sampled color target matching the flip extent (or a
+	// full-res UI canvas such as 3840x2160 RGBA16F composited onto a 1440p flip image) is the UI canvas whose alpha
+	// masks HUD pixels for FSR frame generation.
+	Image* exact_match  = nullptr;
+	Image* canvas_match = nullptr;
 	for (const auto& binding: images) {
 		if (binding.desc.type != TextureCache::BindingType::Texture) continue;
 		auto* image = cache.TryGetImage(binding.image_id);
 		if (image == nullptr || image->backing.image == flip->backing.image || image->info.IsDepth() ||
-		    !IsCopyable(image->backing)) {
+		    image->backing.mip_levels != 1 || image->backing.layers != 1 || image->backing.samples != 1) {
 			continue;
 		}
-		if (image->backing.extent.width == extent.width && image->backing.extent.height == extent.height) {
-			NoteUiCanvas(image->info.data.address, vk::Extent2D {extent.width, extent.height});
-			return;
+		const auto& e = image->backing.extent;
+		if (exact_match == nullptr && e.width == extent.width && e.height == extent.height) {
+			exact_match = image;
 		}
+		if (canvas_match == nullptr && image->backing.format == vk::Format::eR16G16B16A16Sfloat &&
+		    e.width >= extent.width && e.height >= extent.height) {
+			canvas_match = image;
+		}
+	}
+	Image* picked = canvas_match != nullptr ? canvas_match : (SceneNoted() ? exact_match : nullptr);
+	static uint32_t probe_logs = 0;
+	if (probe_logs < 4 && (picked != nullptr || SceneNoted())) {
+		++probe_logs;
+		std::string line = "FSR HUD composite probe: flip " + std::to_string(extent.width) + "x" +
+		                   std::to_string(extent.height) + " (" + vk::to_string(flip->backing.format) +
+		                   "), sampled " + std::to_string(images.size()) + ":";
+		for (size_t i = 0; i < images.size(); ++i) {
+			auto* img = cache.TryGetImage(images[i].image_id);
+			if (img == nullptr) continue;
+			char part[128];
+			std::snprintf(part, sizeof(part), " [%zu] %ux%u %s", i, img->backing.extent.width,
+			              img->backing.extent.height, vk::to_string(img->backing.format).c_str());
+			line += part;
+		}
+		Report(line.c_str());
+	}
+	if (picked != nullptr) {
+		NoteUiCanvas(picked->info.data.address,
+		             vk::Extent2D {picked->backing.extent.width, picked->backing.extent.height});
 	}
 }
 

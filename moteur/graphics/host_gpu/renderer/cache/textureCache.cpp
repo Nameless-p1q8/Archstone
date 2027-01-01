@@ -6726,7 +6726,11 @@ void TextureCache::RunGarbageCollector() {
 		// over it once frame generation took its share, and frames waited on the memory Windows had moved out).
 		static uint64_t logged  = 0;
 		const uint64_t  live    = KytyGcLiveBudgetValue(m_graphics);
-		const uint64_t  trigger = m_graphics.small_video_memory ? std::min(live, m_start_trigger_gc_memory) : live;
+		// Only pin GC to the start-up budget on cards physically <= 12 GiB; on 16 GB+ GPUs let a transient startup dip
+		// recover as DXGI raises the live budget back up.
+		const uint64_t  trigger = (m_graphics.small_video_memory && m_graphics.reduce_texture_levels)
+		                              ? std::min(live, m_start_trigger_gc_memory)
+		                              : live;
 		if ((trigger > logged ? trigger - logged : logged - trigger) >= (uint64_t {256} << 20u)) {
 			logged = trigger;
 			std::printf("Texture collector: collects above %llu MiB (the video memory budget now, less its headroom)\n",

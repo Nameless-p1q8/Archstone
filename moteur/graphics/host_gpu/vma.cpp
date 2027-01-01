@@ -146,17 +146,18 @@ bool GraphicContext::CreateAllocator() {
 		physical_device.getProperties2(&device_properties);
 		if (id.deviceLUIDValid) (void)LocalPlatform::OpenVideoMemoryAdapter(id.deviceLUID.data());
 	}
-	// Frame generation's and super resolution's own allocations (FSR's about 1.3 GiB at 2560x1440: interpolation, optical
-	// flow, its swapchain; DLSS-G's alike; outside this allocator but in its budget) leave the game that much less, so a
-	// budget short of 12 GiB after them counts as small (a 16 GB card whose budget other programs had cut to 12.2 GiB ran
-	// out with FSR; issue #215: a 16 GB RTX 5080 with DLSS-G and DLSS ran out with the texture pools kept).
+	// Frame generation's and super resolution's own allocations leave the game that much less. Compute physical
+	// device-local VRAM first so 16 GB+ GPUs (e.g. RX 9070 XT) aren't pushed into low-VRAM pool-retiring mode by a
+	// minor background app or transient DXGI startup dip.
 	const uint64_t reserved = Libs::Graphics::FrameGen::VideoMemoryReserve();
-	small_video_memory      = GetTotalMemoryBudget() < (uint64_t {12} << 30u) + reserved;
 	uint64_t video_memory   = 0; // (the largest device-local heap, less a simulation's ballast)
 	for (uint32_t i = 0; i < physical_device_memory_properties.memoryHeapCount; i++)
 		if (physical_device_memory_properties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal)
 			video_memory = std::max<uint64_t>(video_memory, physical_device_memory_properties.memoryHeaps[i].size);
-	reduce_texture_levels = video_memory - std::min(video_memory, simulation_ballast_bytes) <= (uint64_t {12} << 30u);
+	const uint64_t effective_vram = video_memory - std::min(video_memory, simulation_ballast_bytes);
+	reduce_texture_levels         = effective_vram <= (uint64_t {12} << 30u);
+	const uint64_t small_floor    = effective_vram > (uint64_t {12} << 30u) ? (uint64_t {10} << 30u) : (uint64_t {12} << 30u);
+	small_video_memory            = GetTotalMemoryBudget() < small_floor + reserved;
 	if (reserved != 0) {
 		std::printf("Video memory: %" PRIu64 " MiB of budget, %" PRIu64 " MiB of it left to frame generation and super "
 		            "resolution: %s\n",

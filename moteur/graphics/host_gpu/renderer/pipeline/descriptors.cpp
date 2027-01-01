@@ -574,7 +574,9 @@ static bool TextureFromLevel(const ImageInfo& full, uint32_t first, ImageInfo& o
 // them is a level the game samples.
 static bool TexturePrefixEnabled(bool small_video_memory) {
 	static const char* const value = std::getenv("KYTY_TEXTURE_PREFIX");
-	return value != nullptr && value[0] != '\0' ? value[0] != '0' : small_video_memory || FrameGen::UsesFsr();
+	// Do not force mip-prefix texture rebuilding on 16 GB+ GPUs just because FSR is active (AMD FSR SDK 2 uses ~371 MiB,
+	// and prefix rebuilding forces repeated Vulkan image recreation & descriptor set invalidation as textures stream in).
+	return value != nullptr && value[0] != '\0' ? value[0] != '0' : small_video_memory;
 }
 
 // KYTY_TEXTURE_REDUCE=0|1|2 (default: 1 on a card of 12 GiB of video memory or less, else 0:
