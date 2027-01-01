@@ -31,8 +31,20 @@ if($Log){
 $errPath = $outFile.FullName -replace '\.out$','.err'
 $hasErr  = Test-Path -LiteralPath $errPath -PathType Leaf
 
-$outLines = [IO.File]::ReadAllLines($outFile.FullName)
-$errLines = if($hasErr){ [IO.File]::ReadAllLines($errPath) }else{ @() }
+function Read-LinesShared([string]$Path){
+ $list = New-Object Collections.Generic.List[string]
+ $fs = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+ try{
+  $sr = New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8,$true)
+  try{
+   while(($ln = $sr.ReadLine()) -ne $null){ $list.Add($ln) }
+  }finally{ $sr.Dispose() }
+ }finally{ $fs.Dispose() }
+ return $list.ToArray()
+}
+
+$outLines = Read-LinesShared $outFile.FullName
+$errLines = if($hasErr){ Read-LinesShared $errPath }else{ @() }
 
 # --- System & GPU ---
 $gpuInfo = 'Unknown'
